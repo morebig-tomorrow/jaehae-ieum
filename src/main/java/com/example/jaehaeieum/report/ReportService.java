@@ -176,6 +176,11 @@ public class ReportService {
         return found.stream().map(ReportResponse::from).toList();
     }
 
+    /** 농민 화면의 내 신고 목록. 초안을 포함해 최신순으로 준다. */
+    public List<ReportResponse> findByFarmer(String farmerId) {
+        return repository.findByFarmerIdOrderByIdDesc(farmerId).stream().map(ReportResponse::from).toList();
+    }
+
     private String nextReportNumber(OffsetDateTime now) {
         String prefix = "%s-%d-".formatted(NUMBER_PREFIX, now.getYear());
         long next = repository.countByReportNumberStartingWith(prefix) + 1;

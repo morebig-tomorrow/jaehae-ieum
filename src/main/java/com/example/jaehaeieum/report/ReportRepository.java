@@ -14,4 +14,6 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
     List<Report> findAllByOrderByIdDesc();
 
     List<Report> findByStatusOrderByIdDesc(ReportStatus status);
+
+    List<Report> findByFarmerIdOrderByIdDesc(String farmerId);
 }
