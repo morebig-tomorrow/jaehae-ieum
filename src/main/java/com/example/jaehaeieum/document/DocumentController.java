@@ -1,6 +1,10 @@
 package com.example.jaehaeieum.document;
 
 import java.util.List;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,6 +27,15 @@ public class DocumentController {
     @PostMapping("/{documentId}/confirm")
     public DocumentService.Response confirm(@PathVariable Long id, @PathVariable Long documentId) {
         return documents.confirm(id, documentId);
+    }
+
+    @PatchMapping("/{documentId}/opinion")
+    public DocumentService.Response reviseOpinion(@PathVariable Long id, @PathVariable Long documentId,
+            @Valid @RequestBody OpinionRequest request) {
+        return documents.reviseOpinion(id, documentId, request.opinions());
+    }
+
+    record OpinionRequest(@NotEmpty @Size(max = 20) List<@NotBlank @Size(max = 2000) String> opinions) {
     }
 
     @GetMapping

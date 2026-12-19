@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -66,6 +67,17 @@ class InspectionWorkflowTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].content.report.initialDamageAreaM2").value(1000))
                 .andExpect(jsonPath("$[0].content.inspection.inspectedDamageAreaM2").isEmpty());
+        long originalDocumentId = documents.findAll(id).getFirst().id();
+        mvc.perform(patch(path + "/documents/" + originalDocumentId + "/opinion")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"opinions\":[\"현장 측정값을 다시 확인할 예정입니다.\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.content.officerOpinion[0]").value("현장 측정값을 다시 확인할 예정입니다."))
+                .andExpect(jsonPath("$.content.inspection.inspectedDamageAreaM2").isEmpty());
+        mvc.perform(get(path + "/documents")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].content.officerOpinion").doesNotExist());
         documents.confirm(id, documents.findAll(id).getFirst().id());
 
         clock.advanceDays(2);
