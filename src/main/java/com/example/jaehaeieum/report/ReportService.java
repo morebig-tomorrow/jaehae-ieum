@@ -64,7 +64,8 @@ public class ReportService {
         report.updateDraft(request.location(), request.region(), request.cropType(), request.cultivationAreaM2(),
                 request.initialDamageAreaM2(), null);
         report = repository.save(report);
-        Observation initial = observationService.createInitial(report.getId(), request.observedAt(), request.description());
+        Observation initial = observationService.createInitial(report.getId(), request.observedAt(), request.description(),
+                request.symptoms());
         evidenceService.attach(request.evidenceIds(), initial.getId());
         return report;
     }
@@ -98,7 +99,7 @@ public class ReportService {
         if (request.observedAt() != null && request.observedAt().isAfter(clock.now())) {
             throw ApiException.badRequest("FUTURE_OBSERVED_AT", "관찰 시각이 현재(시연 시계 기준)보다 늦습니다.");
         }
-        initial.updateInitialDraft(request.observedAt(), request.description());
+        initial.updateInitialDraft(request.observedAt(), request.description(), request.symptoms());
         evidenceService.attach(request.evidenceIds(), initial.getId());
         return report;
     }

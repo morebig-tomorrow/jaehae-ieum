@@ -13,7 +13,7 @@
 | AI Service | FastAPI, Pydantic 스키마 검증 | 기본 제안 |
 | DB | PostgreSQL | 기본 제안 |
 | 파일 저장 | Object Storage | 기본 제안 |
-| LLM | 멀티모달(Vision) LLM | 미정 |
+| LLM | OpenAI 멀티모달(이미지 입력·구조화 출력) 모델. AI Service가 호출한다 | 공급자 확정, 모델 미정 |
 | 화면 | 농민·관리자·현장조사용 웹. 프론트 전담이 없어 백엔드 A/B가 구현 | 방식 미정 |
 
 "기본 제안"과 "미정" 항목을 확정하면 이 표를 갱신한다.
@@ -96,7 +96,7 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 |---|---|---|---|
 | `jaehae.ai.mode` | `JAEHAE_AI_MODE` | `mock` | `mock` 이면 고정 응답, `http` 면 AI Service 호출 |
 | `jaehae.ai.base-url` | `JAEHAE_AI_BASE_URL` | `http://localhost:8000` | AI Service 주소 |
-| `jaehae.ai.timeout` | - | `20s` | AI 호출 하나의 최대 대기 시간 |
+| `jaehae.ai.timeout` | - | `100s` | AI 호출 하나의 최대 대기 시간. AI 쪽 Agent 제한(90초)보다 길게 둔다 |
 | `jaehae.storage.local-dir` | `JAEHAE_STORAGE_DIR` | `./data/uploads` | 사진 저장 위치. 저장소에 넣지 않는다(`.gitignore`) |
 | `jaehae.demo.seed-data` | - | `true` | 비어 있는 DB에 가상 재해 사건(2026-12-06 우박) 등록 |
 | `jaehae.demo.clock-start` | - | `2026-12-07T09:00:00+09:00` | 시연 시계 시작 시각. 비우면 실제 현재 시각 |
@@ -121,7 +121,8 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 - 면적은 모두 m² 단위다. 음수와 경작 면적 초과는 코드에서 검증한다.
 - 미확인 값은 `UNKNOWN` 또는 `null` 로 둔다. `0` 이나 다른 확정 값으로 바꾸지 않는다.
 - 촬영 시각(`capturedAt`)과 제출 시각(`submittedAt`)은 따로 저장한다.
-- 사진은 Object Storage에 두고 DB에는 `storageKey` 만 저장한다. 화면용 URL은 조회할 때 만든다.
+- 사진은 저장소(지금은 로컬 디스크)에 두고 DB에는 `storageKey` 만 저장한다. 화면용 URL은 조회할 때 만들고, AI Service에는 data URL로 보낸다.
+- 업로드는 JPEG·PNG만 받는다. HEIC 같은 형식은 화면에서 JPEG로 바꿔 올린다.
 - 스키마는 지금 `spring.jpa.hibernate.ddl-auto=update` 로 JPA가 맞춘다. 마이그레이션 도구와 담당자는 미결 사항이다.
 
 ### AI Client

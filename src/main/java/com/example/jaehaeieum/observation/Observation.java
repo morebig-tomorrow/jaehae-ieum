@@ -2,8 +2,10 @@ package com.example.jaehaeieum.observation;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -11,6 +13,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+
+import com.example.jaehaeieum.global.persistence.StringListConverter;
 
 /**
  * 한 시점의 피해 관찰. observedAt(관찰·촬영 시점)과 submittedAt(제출 시각)을 따로 둔다.
@@ -39,6 +43,11 @@ public class Observation {
     @Column(length = 2000)
     private String description;
 
+    /** 농민이 고른 증상. 예: 낙과, 변색 */
+    @Convert(converter = StringListConverter.class)
+    @Column(nullable = false, length = 1000)
+    private List<String> symptoms = List.of();
+
     @Column(precision = 12, scale = 2)
     private BigDecimal estimatedDamageAreaM2;
 
@@ -52,23 +61,26 @@ public class Observation {
     protected Observation() {
     }
 
-    public static Observation initial(Long reportId, OffsetDateTime observedAt, String description) {
+    public static Observation initial(Long reportId, OffsetDateTime observedAt, String description, List<String> symptoms) {
         Observation o = new Observation();
         o.reportId = reportId;
         o.observationType = ObservationType.INITIAL;
         o.observedAt = observedAt;
         o.description = description;
+        o.symptoms = symptoms == null ? List.of() : List.copyOf(symptoms);
         return o;
     }
 
     public static Observation followUp(Long reportId, OffsetDateTime observedAt, OffsetDateTime submittedAt,
-            String description, BigDecimal estimatedDamageAreaM2, boolean afterDeadline, String idempotencyKey) {
+            String description, List<String> symptoms, BigDecimal estimatedDamageAreaM2, boolean afterDeadline,
+            String idempotencyKey) {
         Observation o = new Observation();
         o.reportId = reportId;
         o.observationType = ObservationType.FOLLOW_UP;
         o.observedAt = observedAt;
         o.submittedAt = submittedAt;
         o.description = description;
+        o.symptoms = symptoms == null ? List.of() : List.copyOf(symptoms);
         o.estimatedDamageAreaM2 = estimatedDamageAreaM2;
         o.afterDeadline = afterDeadline;
         o.idempotencyKey = idempotencyKey;
@@ -79,9 +91,10 @@ public class Observation {
      * 최초 관찰은 신고 확정 전까지만 고칠 수 있다. 확정 여부는 Report가 검사한다.
      * 최초 피해 면적은 Report.initialDamageAreaM2 하나에만 둔다.
      */
-    public void updateInitialDraft(OffsetDateTime observedAt, String description) {
+    public void updateInitialDraft(OffsetDateTime observedAt, String description, List<String> symptoms) {
         if (observedAt != null) this.observedAt = observedAt;
         if (description != null) this.description = description;
+        if (symptoms != null) this.symptoms = List.copyOf(symptoms);
     }
 
     public void markSubmitted(OffsetDateTime submittedAt, boolean afterDeadline) {
@@ -115,6 +128,10 @@ public class Observation {
 
     public String getDescription() {
         return description;
+    }
+
+    public List<String> getSymptoms() {
+        return symptoms;
     }
 
     public BigDecimal getEstimatedDamageAreaM2() {

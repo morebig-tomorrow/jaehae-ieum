@@ -17,6 +17,6 @@ public record AiProperties(String mode, String baseUrl, Duration timeout) {
     }
 
     public Duration timeoutOrDefault() {
-        return timeout == null ? Duration.ofSeconds(20) : timeout;
+        return timeout == null ? Duration.ofSeconds(100) : timeout;
     }
 }

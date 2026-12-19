@@ -23,5 +23,6 @@ public record CreateReportRequest(
         @PositiveOrZero BigDecimal initialDamageAreaM2,
         OffsetDateTime observedAt,
         @Size(max = 2000) String description,
+        @Size(max = 20) List<@Size(max = 50) String> symptoms,
         List<Long> evidenceIds) {
 }

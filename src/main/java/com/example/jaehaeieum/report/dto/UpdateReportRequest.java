@@ -16,6 +16,7 @@ public record UpdateReportRequest(
         @PositiveOrZero BigDecimal initialDamageAreaM2,
         OffsetDateTime observedAt,
         @Size(max = 2000) String description,
+        @Size(max = 20) List<@Size(max = 50) String> symptoms,
         @Size(max = 1000) String supplementUnavailableReason,
         List<Long> evidenceIds) {
 }

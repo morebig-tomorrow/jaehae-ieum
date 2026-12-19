@@ -45,6 +45,10 @@ public class AiAnalysis {
     @Column(nullable = false, length = 10)
     private AiSource source;
 
+    /** AI가 권한 다음 단계 (AI 계약 v0.2의 next_action). 실패하면 null */
+    @Column(length = 40)
+    private String nextAction;
+
     /** AI가 돌려준 result 객체(JSON 문자열) */
     @Column(columnDefinition = "text")
     private String resultJson;
@@ -56,7 +60,10 @@ public class AiAnalysis {
     @Column(nullable = false, length = 1000)
     private List<Long> evidenceIds;
 
-    private Long comparedObservationId;
+    /** 시점 비교 때 비교에 쓴 이전 관찰들 */
+    @Convert(converter = LongListConverter.class)
+    @Column(nullable = false, length = 1000)
+    private List<Long> comparedObservationIds;
 
     @Column(unique = true, length = 300)
     private String dedupKey;
@@ -70,22 +77,29 @@ public class AiAnalysis {
     }
 
     public AiAnalysis(Long reportId, Long observationId, AiAgent agentType, AiSource source, List<Long> evidenceIds,
-            Long comparedObservationId, String dedupKey, OffsetDateTime createdAt) {
+            List<Long> comparedObservationIds, String dedupKey, OffsetDateTime createdAt) {
         this.reportId = reportId;
         this.observationId = observationId;
         this.agentType = agentType;
         this.source = source;
         this.evidenceIds = List.copyOf(evidenceIds);
-        this.comparedObservationId = comparedObservationId;
+        this.comparedObservationIds = List.copyOf(comparedObservationIds);
         this.dedupKey = dedupKey;
         this.createdAt = createdAt;
         this.status = AnalysisStatus.PROCESSING;
     }
 
-    public void complete(String resultJson, OffsetDateTime completedAt) {
+    public void complete(String resultJson, String nextAction, AiSource source, OffsetDateTime completedAt) {
         this.status = AnalysisStatus.COMPLETED;
         this.resultJson = resultJson;
+        this.nextAction = nextAction;
+        this.source = source;
         this.completedAt = completedAt;
+    }
+
+    /** AI가 실제로 비교에 썼다고 돌려준 관찰로 바꾼다. */
+    public void useComparedObservations(List<Long> observationIds) {
+        this.comparedObservationIds = List.copyOf(observationIds);
     }
 
     public void fail(String errorMessage, OffsetDateTime completedAt) {
@@ -131,8 +145,12 @@ public class AiAnalysis {
         return evidenceIds;
     }
 
-    public Long getComparedObservationId() {
-        return comparedObservationId;
+    public List<Long> getComparedObservationIds() {
+        return comparedObservationIds;
+    }
+
+    public String getNextAction() {
+        return nextAction;
     }
 
     public String getDedupKey() {

@@ -48,9 +48,9 @@ public class ObservationService {
     }
 
     @Transactional
-    public Observation createInitial(Long reportId, OffsetDateTime observedAt, String description) {
+    public Observation createInitial(Long reportId, OffsetDateTime observedAt, String description, List<String> symptoms) {
         validateObservedAt(observedAt);
-        return repository.save(Observation.initial(reportId, observedAt, description));
+        return repository.save(Observation.initial(reportId, observedAt, description, symptoms));
     }
 
     public Observation getInitial(Long reportId) {
@@ -83,7 +83,7 @@ public class ObservationService {
      * 신고 기한이 지났어도 저장하고 afterDeadline으로 표시한다.
      */
     @Transactional
-    public Observation addFollowUp(Long reportId, OffsetDateTime observedAt, String description,
+    public Observation addFollowUp(Long reportId, OffsetDateTime observedAt, String description, List<String> symptoms,
             java.math.BigDecimal estimatedDamageAreaM2, List<Long> evidenceIds, String idempotencyKey) {
         if (idempotencyKey != null) {
             var existing = repository.findByIdempotencyKey(idempotencyKey);
@@ -103,7 +103,7 @@ public class ObservationService {
 
         OffsetDateTime now = clock.now();
         DisasterEvent disaster = disasterEventService.get(report.getDisasterEventId());
-        Observation saved = repository.save(Observation.followUp(reportId, observedAt, now, description,
+        Observation saved = repository.save(Observation.followUp(reportId, observedAt, now, description, symptoms,
                 estimatedDamageAreaM2, disaster.isPastDeadline(now), idempotencyKey));
         evidenceService.attach(evidenceIds, saved.getId());
         fulfillCheckpoint(reportId, saved);

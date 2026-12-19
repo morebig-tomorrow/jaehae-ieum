@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Size;
 public record CreateObservationRequest(
         @NotNull OffsetDateTime observedAt,
         @Size(max = 2000) String description,
+        @Size(max = 20) List<@Size(max = 50) String> symptoms,
         @PositiveOrZero BigDecimal estimatedDamageAreaM2,
         List<Long> evidenceIds) {
 }

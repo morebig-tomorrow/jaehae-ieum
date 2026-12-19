@@ -58,18 +58,20 @@ class ReportFlowTest {
         long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
 
         // 1. 사진 2장 업로드 후 최초 신고 작성. 같은 Idempotency-Key로 다시 보내도 신고는 하나다.
-        long photo1 = upload("initial-1.jpg", "2026-12-07T08:10:00+09:00");
-        long photo2 = upload("initial-2.jpg", null);
+        long photo1 = upload("initial-1.jpg", "2026-12-07T08:10:00+09:00", "CLOSE_UP");
+        long photo2 = upload("initial-2.jpg", null, "CLOSE_UP");
         String createBody = """
                 {"disasterEventId": %d, "farmerId": "farmer-demo-1", "location": "서귀포시 남원읍 가상리 1",
                  "region": "남원읍", "cropType": "노지감귤", "cultivationAreaM2": 3300, "initialDamageAreaM2": 1000,
                  "observedAt": "2026-12-07T08:00:00+09:00", "description": "우박으로 과피 상처",
-                 "evidenceIds": [%d, %d]}""".formatted(disasterId, photo1, photo2);
+                 "symptoms": ["과피 상처"], "evidenceIds": [%d, %d]}""".formatted(disasterId, photo1, photo2);
         JsonNode created = body(mvc.perform(post("/api/reports").header("Idempotency-Key", "report-1")
                 .contentType(MediaType.APPLICATION_JSON).content(createBody)).andExpect(status().isCreated()));
         long reportId = created.get("report").get("id").asLong();
         long initialObservationId = created.get("initialObservation").get("id").asLong();
         assertThat(created.get("missingFields").size()).isZero();
+        assertThat(created.get("initialObservation").get("symptoms").get(0).asString()).isEqualTo("과피 상처");
+        assertThat(created.get("initialObservation").get("evidences").get(0).get("subject").asString()).isEqualTo("CLOSE_UP");
         JsonNode replay = body(mvc.perform(post("/api/reports").header("Idempotency-Key", "report-1")
                 .contentType(MediaType.APPLICATION_JSON).content(createBody)));
         assertThat(replay.get("report").get("id").asLong()).isEqualTo(reportId);
@@ -80,11 +82,15 @@ class ReportFlowTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_AREA"));
 
-        // 2. AI 검토: 사진이 부족하면 촬영 안내가 나온다. 결과는 Mock임이 표시된다.
+        // 2. AI 검토: 농지 전경 사진이 없어 추가 촬영을 권한다. 결과는 Mock임이 표시된다.
         JsonNode review = body(mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk()));
         assertThat(review.get("analysis").get("status").asString()).isEqualTo("COMPLETED");
         assertThat(review.get("analysis").get("source").asString()).isEqualTo("MOCK");
-        assertThat(review.get("analysis").get("result").get("evidence_quality").asString()).isEqualTo("POOR");
+        assertThat(review.get("analysis").get("nextAction").asString()).isEqualTo("REQUEST_MORE_EVIDENCE");
+        assertThat(review.get("analysis").get("result").get("evidence_quality").size()).isEqualTo(2);
+        assertThat(review.get("analysis").get("result").get("missing_evidence").get(0).get("type").asString())
+                .isEqualTo("FIELD_OVERVIEW");
+        assertThat(review.get("analysis").get("result").has("missing_fields")).isFalse();
         JsonNode reviewAgain = body(mvc.perform(post("/api/reports/" + reportId + "/review")));
         assertThat(reviewAgain.get("analysis").get("id").asLong()).isEqualTo(review.get("analysis").get("id").asLong());
 
@@ -101,11 +107,12 @@ class ReportFlowTest {
 
         // 4~5. 5일 차(12/11)로 날짜를 진행하고 추가 피해를 기록한다. 중복 요청은 관찰을 하나만 만든다.
         clock.advanceDays(4);
-        long photo3 = upload("followup-1.jpg", "2026-12-11T08:30:00+09:00");
-        long photo4 = upload("followup-2.jpg", "2026-12-11T08:31:00+09:00");
-        long photo5 = upload("followup-3.jpg", "2026-12-11T08:32:00+09:00");
+        long photo3 = upload("followup-1.jpg", "2026-12-11T08:30:00+09:00", "CLOSE_UP");
+        long photo4 = upload("followup-2.jpg", "2026-12-11T08:31:00+09:00", "FIELD_OVERVIEW");
+        long photo5 = upload("followup-3.png", "2026-12-11T08:32:00+09:00", "DAMAGE_ZONE");
         String observationBody = """
                 {"observedAt": "2026-12-11T08:30:00+09:00", "description": "변색, 부패 의심, 낙과",
+                 "symptoms": ["변색", "부패 의심", "낙과"],
                  "estimatedDamageAreaM2": 1800, "evidenceIds": [%d, %d, %d]}""".formatted(photo3, photo4, photo5);
         JsonNode followUp = body(mvc.perform(post("/api/reports/" + reportId + "/observations")
                 .header("Idempotency-Key", "obs-1").contentType(MediaType.APPLICATION_JSON).content(observationBody))
@@ -121,7 +128,10 @@ class ReportFlowTest {
         JsonNode analysis = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze"))
                 .andExpect(status().isOk()));
         assertThat(analysis.get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(analysis.get("comparedObservationId").asLong()).isEqualTo(initialObservationId);
+        assertThat(ids(analysis.get("comparedObservationIds"))).containsExactly(initialObservationId);
+        assertThat(analysis.get("nextAction").asString()).isEqualTo("CREATE_SUPPLEMENT_DRAFT");
+        assertThat(analysis.get("result").get("comparability").asString()).isEqualTo("SAME");
+        assertThat(analysis.get("result").get("area_change").get("is_official").asBoolean()).isFalse();
         assertThat(ids(analysis.get("evidenceIds"))).containsExactly(photo1, photo2, photo3, photo4, photo5);
         assertThat(analysis.get("result").get("supplement_recommended").asBoolean()).isTrue();
         JsonNode analysisAgain = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze")));
@@ -170,7 +180,7 @@ class ReportFlowTest {
                 {"disasterEventId": %d, "farmerId": "farmer-demo-3", "location": "서귀포시 남원읍 가상리 3",
                  "region": "남원읍", "cropType": "노지감귤", "cultivationAreaM2": 1500, "initialDamageAreaM2": 300,
                  "observedAt": "2026-12-08T09:00:00+09:00", "evidenceIds": [%d]}"""
-                .formatted(disasterId, upload("late.jpg", null));
+                .formatted(disasterId, upload("late.jpg", null, null));
         long reportId = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
                 .content(createBody))).get("report").get("id").asLong();
         mvc.perform(post("/api/reports/" + reportId + "/submit")).andExpect(status().isOk());
@@ -182,11 +192,23 @@ class ReportFlowTest {
                 .andExpect(jsonPath("$.afterDeadline").value(true));
     }
 
-    private long upload(String name, String capturedAt) throws Exception {
+    @Test
+    void JPEG와_PNG가_아닌_사진은_받지_않는다() throws Exception {
+        mvc.perform(multipart("/api/evidences")
+                .file(new MockMultipartFile("file", "photo.heic", "image/heic", new byte[] {1, 2, 3})))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("UNSUPPORTED_IMAGE_TYPE"));
+    }
+
+    private long upload(String name, String capturedAt, String subject) throws Exception {
+        String type = name.endsWith(".png") ? "image/png" : "image/jpeg";
         var request = multipart("/api/evidences")
-                .file(new MockMultipartFile("file", name, "image/jpeg", new byte[] {(byte) 0xFF, (byte) 0xD8, 1, 2}));
+                .file(new MockMultipartFile("file", name, type, new byte[] {(byte) 0xFF, (byte) 0xD8, 1, 2}));
         if (capturedAt != null) {
             request.param("capturedAt", capturedAt);
+        }
+        if (subject != null) {
+            request.param("subject", subject);
         }
         return body(mvc.perform(request).andExpect(status().isCreated())).get("id").asLong();
     }

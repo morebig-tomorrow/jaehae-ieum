@@ -35,8 +35,9 @@ public class EvidenceController {
             @RequestPart("file") MultipartFile file,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime capturedAt,
             @RequestParam(required = false) EvidenceSource source,
+            @RequestParam(required = false) PhotoSubject subject,
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
-        Evidence evidence = service.upload(file, capturedAt, source, idempotencyKey);
+        Evidence evidence = service.upload(file, capturedAt, source, subject, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(EvidenceResponse.from(evidence));
     }
 

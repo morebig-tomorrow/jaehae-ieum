@@ -49,6 +49,11 @@ public class Evidence {
     @Column(nullable = false, length = 20)
     private EvidenceSource source;
 
+    /** 촬영 대상. 모르면 UNKNOWN */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private PhotoSubject subject;
+
     @Column(unique = true, length = 100)
     private String idempotencyKey;
 
@@ -56,7 +61,8 @@ public class Evidence {
     }
 
     public Evidence(String storageKey, String originalFilename, String contentType, long sizeBytes,
-            OffsetDateTime capturedAt, OffsetDateTime uploadedAt, EvidenceSource source, String idempotencyKey) {
+            OffsetDateTime capturedAt, OffsetDateTime uploadedAt, EvidenceSource source, PhotoSubject subject,
+            String idempotencyKey) {
         this.storageKey = storageKey;
         this.originalFilename = originalFilename;
         this.contentType = contentType;
@@ -64,6 +70,7 @@ public class Evidence {
         this.capturedAt = capturedAt;
         this.uploadedAt = uploadedAt;
         this.source = source;
+        this.subject = subject == null ? PhotoSubject.UNKNOWN : subject;
         this.idempotencyKey = idempotencyKey;
     }
 
@@ -108,6 +115,10 @@ public class Evidence {
 
     public EvidenceSource getSource() {
         return source;
+    }
+
+    public PhotoSubject getSubject() {
+        return subject;
     }
 
     public String getIdempotencyKey() {

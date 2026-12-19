@@ -12,6 +12,5 @@
 6. **기한 후 자료 표시 방식**: Observation에 플래그로 저장할지, submittedAt과 reportingDeadline으로 조회할 때 계산할지 정한다. A 임시 구현: 제출 때 `afterDeadline` 플래그로 저장.
 7. **스키마 규약**: ID 타입, JSON 필드 표기(snake_case 또는 camelCase), nullable, 외래키·유니크 제약, DB 마이그레이션 담당자. A 임시 구현: Long ID, 앱 API는 camelCase와 AI API는 snake_case, 모듈 사이 외래키 없음, `ddl-auto=update`.
 8. **API 공통 규약**: 공통 prefix, 오류 응답 형식, 권한 처리, 멱등성 키 전달 방식. A 임시 구현: `/api`, ProblemDetail + `code`, 권한 검사 없음, `Idempotency-Key` 헤더.
-9. **미정 기술**: LLM 종류, Object Storage 제품(지금은 로컬 디스크 저장), 화면 구현 방식, 앱이 읽는 환경 변수 이름(A 임시 이름은 TECH.md의 설정과 비밀값 섹션).
-11. **AI 요청 형식과 사진 전달**: 백엔드가 `/ai/review`, `/ai/temporal` 에 보내는 필드와, AI Service가 사진 파일을 받는 방법(URL, base64, 공유 저장소). A 임시 형식은 ARCHITECTURE.md의 AI Service 계약 섹션.
+9. **미정 기술**: LLM 모델 이름(공급자는 OpenAI로 확정), Object Storage 제품(지금은 로컬 디스크 저장), 화면 구현 방식, 앱이 읽는 환경 변수 이름(A 임시 이름은 TECH.md의 설정과 비밀값 섹션).
 10. **법령·보도 인용 확인**: 보고요령 제7조(10일), 제9조(정밀조사 20일), 제10조와 별지 서식, 농식품부 2026.12.7 보도자료, 서귀포시 2026.12.13 보도는 원문 대조 전이다. 발표 자료에 쓰기 전에 확인한다.
