@@ -48,12 +48,12 @@ src/main/java/com/example/jaehaeieum/
 - 다른 모듈의 테이블을 직접 수정하지 않는다. 소유 모듈의 서비스나 합의된 인터페이스를 호출한다.
 - Report 상태 갱신은 A의 Report 서비스가 제공하는 전이 메서드를 B가 호출한다.
 - 관리자 신고 목록은 Report의 공개 조회 기능을 쓴다. B가 Report의 영속성 구조를 바꾸거나 복제하지 않는다.
-- 추가 분석 결과가 보완 검토를 요구하면 A가 B의 SupplementRequest 생성 인터페이스를 호출한다.
-- 새 관찰이 등록되면 A가 B의 인터페이스로 조사 계획·배정에 "변경 필요" 표시를 요청한다. B는 확정 배정을 자동으로 바꾸지 않는다.
+- 추가 분석 결과가 보완 검토를 요구하면 A가 이벤트를 발행하고 B가 보완 요청을 생성한다.
+- 새 관찰 이벤트를 받으면 B가 조사 계획·배정에 "변경 필요"를 표시한다. B는 확정 배정을 자동으로 바꾸지 않는다.
 
 ### A가 B에 제공하는 것 (A 임시 구현, 팀 확인 필요)
 
-B 모듈이 아직 없어서 A는 B의 인터페이스를 직접 부르지 않고 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_COMMIT)` 와 새 트랜잭션으로 받는 것을 권장한다.
+A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_COMMIT)`로 처리하고 자체 변경을 새 트랜잭션에 저장한다.
 
 | 이벤트 | 발행 시점 | B가 할 일 |
 |---|---|---|
@@ -65,7 +65,7 @@ B 모듈이 아직 없어서 A는 B의 인터페이스를 직접 부르지 않�
 
 - `ReportService.changeStatus(reportId, target)`: 배정, 현장조사, 담당자 확인 때의 상태 전이. 정해진 순서가 아니면 409.
 - `ReportService.findSummaries(status)`: 관리자 신고 목록용 조회. status가 null이면 전체.
-- `TimelineService.timeline(reportId)`: 관찰, 사진, AI 분석, 재관찰 일정. 보완 이력은 B 모듈이 생기면 더한다.
+- `TimelineService.timeline(reportId)`: 관찰, 사진, AI 분석, 재관찰 일정. 보완 이력은 별도의 보완 요청 조회 API로 제공한다.
 
 ## 3. 데이터 계약
 
@@ -154,12 +154,18 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 1. `GET /reports/{id}/inspection-plan`: `/ai/plan` 이 만든 최신 계획과 체크리스트를 조회한다.
 2. `POST /allocations` 로 배치안을 만들고, 관리자가 `POST /allocations/{id}/confirm` 으로 승인한다.
-3. `POST /reports/{id}/inspections`: 체크 결과, 측정 면적, 현장 사진을 등록한다.
-4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정한다.
+3. `POST /reports/{id}/inspections/start`: 배정된 사건의 조사를 시작한다. `POST /reports/{id}/inspections`로 체크 결과, 측정 면적, 현장 사진을 등록한다.
+4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정하고 `POST /reports/{id}/documents/{documentId}/confirm`으로 최신 버전을 확인한다.
+
+신고 확정 이벤트로 초기 계획을 만든다. AI 호출 실패 시 공통 점검 항목 4개와 MEDIUM 가정값(60분)을 저장하고 실패 사유를 표시한다. 계획 생성에 반영한 마지막 관찰과 현재 기록을 비교해 추가 자료가 있으면 변경 필요를 보여준다. 조사 이후 제출된 자료는 계획을 갱신한 뒤에도 재검토 필요로 유지된다.
+
+현장조사 결과에 `inspectorName`, `inspectedAt`, `checklistResults`, `inspectedDamageAreaM2`, `evidenceIds`, `notes`, `damageScopeNote`, `relevanceNote`를 쓴다. 미측정 면적은 null로 저장한다. 현장 사진은 공통 업로드에서 받은 `INSPECTOR` 사진 ID로 연결하고 한 장을 여러 조사에 재사용하지 않는다.
+
+계획 갱신·시간 조정과 초안 의견 수정의 HTTP 경로는 팀 합의 전이다. 서비스에서 조사 시작·담당자 확인은 Report 상태 전이를 호출하고, 의견을 수정할 때는 새 문서 버전을 만든다. 조사대장 수치와 근거 ID는 생성 시점의 신고·관찰·현장 기록을 보존한다.
 
 ## 6. API 목록
 
-경로는 공통 prefix를 뺀 상대 경로다. A 모듈은 `/api` 를 prefix로 쓴다 (팀 확인 필요). 구현 상태의 "구현"은 A 브랜치 기준이다.
+경로는 공통 prefix를 뺀 상대 경로다. A 모듈은 `/api` 를 prefix로 쓴다 (팀 확인 필요). 구현 상태는 현재 브랜치를 기준으로 표시한다.
 
 | Method | Path | 설명 | 담당 | 구현 |
 |---|---|---|---|---|
@@ -174,24 +180,35 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | GET | /evidences/{id}/content | 사진 파일 | A | 구현 |
 | POST | /reports/{id}/observations | 추가 관찰 등록. `Idempotency-Key` 지원. 기한 후 자료도 저장 | A | 구현 |
 | GET | /observations/{id} | 관찰 하나와 사진 | A | 구현 |
-| GET | /reports/{id}/timeline | 관찰, 사진, 분석, 재관찰 일정 조회. 보완 이력은 B 모듈 이후 | A | 구현 |
+| GET | /reports/{id}/timeline | 관찰, 사진, 분석, 재관찰 일정 조회. 보완 이력은 보완 요청 조회 API 사용 | A | 구현 |
 | POST | /observations/{id}/analyze | 이전 관찰 전체(최초 신고 포함)와 비교. 보완 권장 시 SupplementRecommendedEvent 발행 | A | 구현 |
 | GET | /disasters | 재해 사건 목록 (신고 양식용) | A | 구현 |
 | GET | /demo/clock | 시연 시계 현재 시각 | A | 구현 |
 | POST | /demo/clock/advance | 시연 날짜 진행 (`{"days": 2}`) | A | 구현 |
 | PUT | /demo/clock | 시연 시각 지정 (`{"now": "2026-12-07T09:00:00+09:00"}`) | A | 구현 |
 | POST | /demo/clock/reset | 설정한 시작 시각으로 되돌림 | A | 구현 |
-| GET | /reports | 관리자 신고 목록 (`ReportService.findSummaries` 사용) | B | - |
-| PATCH | /supplements/{id} | 보완 자료 검토 상태 변경 | B | - |
-| GET | /reports/{id}/inspection-plan | 최신 조사 계획 조회 | B | - |
-| GET | /teams | 조사팀 조회 | B | - |
-| POST | /allocations | 조사팀 배치안 생성 | B | - |
-| POST | /allocations/{id}/confirm | 배치 승인 | B | - |
-| POST | /reports/{id}/inspections | 현장조사 결과 등록 | B | - |
-| POST | /reports/{id}/documents | 조사대장 초안 생성 | B | - |
-| GET | /reports/{id}/documents | 조사대장과 버전 조회 | B | - |
+| GET | /reports | 관리자 신고 목록 (`ReportService.findSummaries` 사용). `status` 생략 시 제출 이후 상태 조회 | B | 구현 |
+| GET | /reports/{id}/supplements | 사건의 보완 요청·초안·검토 상태 조회 | B | 구현 |
+| PATCH | /supplements/{id} | `reviewStatus`를 ACCEPTED, DEFERRED, NEEDS_REVIEW 중 하나로 변경 | B | 구현 |
+| GET | /reports/{id}/inspection-plan | 최신 조사 계획, 변경·재검토 필요 여부 조회 | B | 구현 |
+| GET | /teams | 조사팀과 권역·가용 시간 조회 | B | 구현 |
+| POST | /allocations | 배치안 생성. 선택 입력 `urgentReportIds`, `Idempotency-Key` 지원 | B | 구현 |
+| GET | /allocations/{id} | 배치안, 방문 순서, 미배정 사건, 변경 필요 표시 조회 | B | 구현 |
+| POST | /allocations/{id}/confirm | 배치 승인 및 Report 상태 전이. 재호출 시 승인 결과 반환 | B | 구현 |
+| POST | /reports/{id}/inspections/start | 조사 시작. 배정 후 호출하며 응답은 204. 조사 진행 중 재호출도 204 | B | 구현 |
+| POST | /reports/{id}/inspections | 현장조사 결과 등록. `Idempotency-Key` 지원 | B | 구현 |
+| POST | /reports/{id}/documents | 조사대장 초안 생성. `Idempotency-Key` 지원 | B | 구현 |
+| GET | /reports/{id}/documents | 조사대장 버전 조회. 최신 버전부터 반환 | B | 구현 |
+| POST | /reports/{id}/documents/{documentId}/confirm | 최신 버전 확인, Report를 CONFIRMED로 전이. 확인된 문서를 200으로 반환하며 재호출 시 확인 시각을 유지. 이전 버전은 409 | B | 구현 |
 
 오류 응답은 RFC 9457 ProblemDetail(`status`, `title`, `detail`)에 업무 오류 코드 `code` 를 더한다. 예: `MISSING_FIELDS`, `INVALID_AREA`, `REPORT_ALREADY_SUBMITTED`, `EVIDENCE_OR_REASON_REQUIRED`, `NOTHING_TO_COMPARE`.
+
+### 조사팀 배치 동작
+
+- 배치안은 시연 시계 기준 당일의 미배정 `SUBMITTED` 사건을 대상으로 한다. 관리자가 긴급으로 승인한 사건 ID를 생성 요청의 `urgentReportIds`로 전달한다. 긴급 건부터 처리하고, 같은 우선순위에서는 신고 시각이 빠른 건을 먼저 배정한다.
+- 팀의 허용 권역과 당일 확정 건에 사용한 시간을 반영한다. 같은 권역을 이미 방문하는 팀을 우선하며, 방문 순서와 예상 소요 시간, 미배정 ID를 결과에 담는다. 조사 계획 서비스에서 예상 시간을 가져오며, 계획에 예상 시간이 없을 때는 가정값 60분을 쓴다.
+- 승인 시 같은 트랜잭션에서 가용 시간과 권역을 다시 확인하고 각 사건을 `ASSIGNED`로 전이한다. 제안 후 새 관찰 또는 예상 시간 변경이 감지된 배치안은 `ALLOCATION_REPLAN_REQUIRED` 오류로 돌려준다.
+- 새 관찰 이벤트는 기존 확정 배정을 보존하면서 `changeObservationId`와 기한 후 자료 표시를 기록한다. 데모 데이터 설정이 켜지고 팀 테이블이 비어 있으면 가상 팀 여섯 개를 등록한다.
 
 ## 7. AI Service 계약
 
@@ -238,6 +255,12 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 - **시간 제한**: 백엔드 호출 제한(`jaehae.ai.timeout`)은 100초다. AI 쪽 `AGENT_TIMEOUT_SECONDS`(기본 90초)보다 길게 둔다.
 - **시점 비교 결과 저장**: 응답의 `compared_observation_ids` 를 AIAnalysis.comparedObservationIds에 저장한다. 응답에 없으면 보낸 이전 관찰 전체를 저장한다. `next_action=CREATE_SUPPLEMENT_DRAFT` 이거나 `supplement_recommended=true` 면 SupplementRecommendedEvent를 발행한다.
 - `jaehae.ai.mode=mock` 이면 `ai/MockAiResponder` 의 고정 응답을 쓴다. 결과 모양은 v0.2와 같다.
+
+### 보완 요청 조회와 검토
+
+- 보완 요청은 시점 비교 분석당 한 건을 저장한다. 응답의 `analysisId`와 `observationId`로 기존 타임라인 항목과 연결할 수 있다.
+- `document`에는 신고 정보, 최초·추가 관찰 기록, `aiOpinion`과 `aiSource`를 담는다. AI 호출이 실패하면 신고와 관찰 기록만 담은 `PENDING` 초안을 저장하고 `nextAction`으로 `MANUAL_INPUT`을 반환한다.
+- 담당자가 검토 상태를 저장하면 `reviewedAt`을 기록한다. 동일 상태로 재시도하면 기존 검토 시각을 유지한다.
 
 ### 문서 필드 매핑 (`/ai/document`, Backend B 확인)
 
