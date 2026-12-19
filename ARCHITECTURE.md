@@ -157,6 +157,12 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 3. `POST /reports/{id}/inspections`: 체크 결과, 측정 면적, 현장 사진을 등록한다.
 4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정한다.
 
+신고 확정 이벤트로 초기 계획을 만든다. AI 호출 실패 시 공통 점검 항목 4개와 MEDIUM 가정값(60분)을 저장하고 실패 사유를 표시한다. 계획 생성에 반영한 마지막 관찰과 현재 기록을 비교해 추가 자료가 있으면 변경 필요를 보여준다. 조사 이후 제출된 자료는 계획을 갱신한 뒤에도 재검토 필요로 유지된다.
+
+현장조사 결과에 `inspectorName`, `inspectedAt`, `checklistResults`, `inspectedDamageAreaM2`, `evidenceIds`, `notes`, `damageScopeNote`, `relevanceNote`를 쓴다. 미측정 면적은 null로 저장한다. 현장 사진은 공통 업로드에서 받은 `INSPECTOR` 사진 ID로 연결하고 한 장을 여러 조사에 재사용하지 않는다.
+
+조사 시작, 계획 갱신·시간 조정, 초안 의견 수정, 담당자 확인의 HTTP 경로는 팀 합의 전이다. 서비스에서 조사 시작·담당자 확인은 Report 상태 전이를 호출하고, 의견을 수정할 때는 새 문서 버전을 만든다. 조사대장 수치와 근거 ID는 생성 시점의 신고·관찰·현장 기록을 보존한다.
+
 ## 6. API 목록
 
 경로는 공통 prefix를 뺀 상대 경로다. A 모듈은 `/api` 를 prefix로 쓴다 (팀 확인 필요). 구현 상태의 "구현"은 A 브랜치 기준이다.
@@ -182,13 +188,13 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /demo/clock/reset | 설정한 시작 시각으로 되돌림 | A | 구현 |
 | GET | /reports | 관리자 신고 목록 (`ReportService.findSummaries` 사용) | B | - |
 | PATCH | /supplements/{id} | 보완 자료 검토 상태 변경 | B | - |
-| GET | /reports/{id}/inspection-plan | 최신 조사 계획 조회 | B | - |
+| GET | /reports/{id}/inspection-plan | 최신 조사 계획, 변경·재검토 필요 여부 조회 | B | 구현 |
 | GET | /teams | 조사팀 조회 | B | - |
 | POST | /allocations | 조사팀 배치안 생성 | B | - |
 | POST | /allocations/{id}/confirm | 배치 승인 | B | - |
-| POST | /reports/{id}/inspections | 현장조사 결과 등록 | B | - |
-| POST | /reports/{id}/documents | 조사대장 초안 생성 | B | - |
-| GET | /reports/{id}/documents | 조사대장과 버전 조회 | B | - |
+| POST | /reports/{id}/inspections | 현장조사 결과 등록. `Idempotency-Key` 지원 | B | 구현 |
+| POST | /reports/{id}/documents | 조사대장 초안 생성. `Idempotency-Key` 지원 | B | 구현 |
+| GET | /reports/{id}/documents | 조사대장 버전 조회. 최신 버전부터 반환 | B | 구현 |
 
 오류 응답은 RFC 9457 ProblemDetail(`status`, `title`, `detail`)에 업무 오류 코드 `code` 를 더한다. 예: `MISSING_FIELDS`, `INVALID_AREA`, `REPORT_ALREADY_SUBMITTED`, `EVIDENCE_OR_REASON_REQUIRED`, `NOTHING_TO_COMPARE`.
 
