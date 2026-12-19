@@ -22,7 +22,6 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.jaehaeieum.document.DocumentService;
 import com.example.jaehaeieum.global.clock.DemoClock;
-import com.example.jaehaeieum.inspection.InspectionService;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -35,7 +34,6 @@ class AdministrativeWorkflowTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired DemoClock clock;
-    @Autowired InspectionService inspections;
     @Autowired DocumentService documents;
 
     @Test
@@ -54,6 +52,8 @@ class AdministrativeWorkflowTest {
                 .content("{\"supplementUnavailableReason\":\"촬영 불가\"}"))
                 .andExpect(status().isOk());
         mvc.perform(get(report + "/inspection-plan")).andExpect(status().isOk());
+        mvc.perform(post(report + "/inspections/start")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
         mvc.perform(get("/api/reports").param("status", "SUBMITTED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value((int) reportId));
@@ -91,7 +91,10 @@ class AdministrativeWorkflowTest {
         mvc.perform(get(report)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.report.status").value("ASSIGNED"));
 
-        inspections.start(reportId);
+        mvc.perform(post(report + "/inspections/start")).andExpect(status().isNoContent());
+        mvc.perform(post(report + "/inspections/start")).andExpect(status().isNoContent());
+        mvc.perform(get(report)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.report.status").value("IN_PROGRESS"));
         clock.advanceDays(2);
         long photoId = body(mvc.perform(multipart("/api/evidences")
                 .file(new MockMultipartFile("file", "workflow.jpg", "image/jpeg",
