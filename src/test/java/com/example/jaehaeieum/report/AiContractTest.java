@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.io.IOException;
@@ -31,6 +32,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.jaehaeieum.TestcontainersConfiguration;
+import com.example.jaehaeieum.analysis.AiAnalysisRepository;
+import com.example.jaehaeieum.evidence.EvidenceRepository;
 import com.example.jaehaeieum.analysis.SupplementRecommendedEvent;
 import com.example.jaehaeieum.global.clock.DemoClock;
 import com.sun.net.httpserver.HttpServer;
@@ -39,9 +42,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 가짜 AI Service를 띄워 백엔드가 보내는 요청과 응답 처리가 AI 계약 v0.2에 맞는지 확인한다.
+ * 가짜 AI Service를 띄워 백엔드가 보내는 요청과 응답 처리가 AI 계약 v0.5에 맞는지 확인한다.
  */
-@SpringBootTest(properties = {"jaehae.storage.local-dir=build/test-uploads", "jaehae.ai.mode=http"})
+@SpringBootTest(properties = {"jaehae.storage.local-dir=build/test-uploads", "test.ai.fixture=false"})
 @AutoConfigureMockMvc
 @RecordApplicationEvents
 @Import(TestcontainersConfiguration.class)
@@ -73,16 +76,28 @@ class AiContractTest {
     @Autowired
     ApplicationEvents events;
 
+    @Autowired
+    ReportRepository reports;
+
+    @Autowired
+    EvidenceRepository evidences;
+
+    @Autowired
+    AiAnalysisRepository analyses;
+
     @Test
-    void 요청은_v02_형식이고_응답의_mode와_next_action을_기록한다() throws Exception {
+    void 요청은_v05_형식이고_응답의_mode와_next_action을_기록한다() throws Exception {
         clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
         long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
         long photo = body(mvc.perform(multipart("/api/evidences")
                 .file(new MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[] {1, 2, 3}))
-                .param("subject", "CLOSE_UP"))).get("id").asLong();
+                .param("subject", "CLOSE_UP").param("damageItemNo", "4"))).get("id").asLong();
         String createBody = """
                 {"disasterEventId": %d, "farmerId": "farmer-secret", "location": "서귀포시 남원읍 가상리 7",
-                 "region": "남원읍", "cropType": "노지감귤", "cultivationAreaM2": 3300, "initialDamageAreaM2": 1000,
+                 "region": "남원읍", "damageItems": [
+                    {"itemNo": 1, "facilityName": "노지감귤", "totalAreaM2": 3300,
+                     "reportedQuantity": {"value": 1000, "unit": "㎡"}},
+                    {"itemNo": 4, "facilityName": "감귤 묘목", "reportedQuantity": {"value": 3, "unit": "주"}}],
                  "observedAt": "2026-12-07T08:00:00+09:00", "symptoms": ["과피 상처"], "evidenceIds": [%d]}"""
                 .formatted(disasterId, photo);
         JsonNode created = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
@@ -105,28 +120,40 @@ class AiContractTest {
         assertThat(report.get("disaster_occurred_at").asString()).isEqualTo("2026-12-06");
         assertThat(report.get("region").asString()).isEqualTo("남원읍");
         assertThat(report.has("location")).isFalse();
+        assertThat(report.has("crop_type")).isFalse();
+        assertThat(report.has("cultivation_area_m2")).isFalse();
+        assertThat(report.has("initial_damage_area_m2")).isFalse();
+        assertThat(report.path("disaster_name").asString()).contains("우박");
+        assertThat(report.path("damage_items").path(1).path("item_no").asInt()).isEqualTo(4);
+        assertThat(report.path("damage_items").path(1).path("reported_quantity").path("unit").asString())
+                .isEqualTo("주");
         assertThat(reviewRequest.toString()).doesNotContain("farmer-secret");
         JsonNode observation = reviewRequest.get("observation");
         assertThat(observation.get("observation_id").isString()).isTrue();
-        assertThat(observation.get("estimated_damage_area_m2").decimalValue()).isEqualByComparingTo("1000");
+        assertThat(observation.has("estimated_damage_area_m2")).isFalse();
+        assertThat(observation.path("item_estimates").isArray()).isTrue();
         assertThat(observation.get("symptoms").get(0).asString()).isEqualTo("과피 상처");
         JsonNode evidence = observation.get("evidences").get(0);
         assertThat(evidence.get("evidence_id").asString()).isEqualTo(String.valueOf(photo));
         assertThat(evidence.get("image_url").asString()).isEqualTo("data:image/jpeg;base64,AQID");
         assertThat(evidence.get("subject").asString()).isEqualTo("CLOSE_UP");
+        assertThat(evidence.path("damage_item_no").asInt()).isEqualTo(4);
         assertThat(evidence.get("source").asString()).isEqualTo("FARMER");
 
         mvc.perform(post("/api/reports/" + reportId + "/submit")).andExpect(status().isOk());
         clock.advanceDays(4);
         long followUpId = body(mvc.perform(post("/api/reports/" + reportId + "/observations")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"observedAt\": \"2026-12-11T08:30:00+09:00\", \"estimatedDamageAreaM2\": 1800}")))
+                .content("""
+                        {"observedAt": "2026-12-11T08:30:00+09:00",
+                         "itemEstimates": [{"itemNo": 4, "reportedQuantity": {"value": 5, "unit": "주"}}]}
+                        """)))
                 .get("id").asLong();
 
-        // AI가 mode=mock, next_action=CREATE_SUPPLEMENT_DRAFT로 답하면 MOCK으로 기록하고 보완 권장 이벤트를 낸다.
+        // AI가 mode=live, next_action=CREATE_SUPPLEMENT_DRAFT로 답하면 LIVE로 기록하고 보완 권장 이벤트를 낸다.
         JsonNode analysis = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze")));
         assertThat(analysis.get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(analysis.get("source").asString()).isEqualTo("MOCK");
+        assertThat(analysis.get("source").asString()).isEqualTo("LIVE");
         assertThat(analysis.get("comparedObservationIds").get(0).asLong()).isEqualTo(initialId);
         assertThat(events.stream(SupplementRecommendedEvent.class).count()).isEqualTo(1);
 
@@ -136,8 +163,35 @@ class AiContractTest {
         assertThat(temporalRequest.get("previous_observations").size()).isEqualTo(1);
         assertThat(temporalRequest.get("previous_observations").get(0).get("observation_id").asString())
                 .isEqualTo(String.valueOf(initialId));
+        JsonNode estimate = temporalRequest.path("current_observation").path("item_estimates").path(0);
+        assertThat(estimate.path("item_no").asInt()).isEqualTo(4);
+        assertThat(estimate.path("reported_quantity").path("value").asInt()).isEqualTo(5);
+        assertThat(estimate.path("reported_quantity").path("unit").asString()).isEqualTo("주");
         assertThat(temporalRequest.get("current_observation").get("observation_id").asString())
                 .isEqualTo(String.valueOf(followUpId));
+    }
+
+    @Test
+    void 초안_전_사진_검사는_대상별_결과를_주고_신고를_만들지_않는다() throws Exception {
+        long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
+        var photo = new MockMultipartFile("file", "preview.jpg", "image/jpeg", new byte[] {1, 2, 3});
+        long reportCount = reports.count();
+        long evidenceCount = evidences.count();
+        long analysisCount = analyses.count();
+
+        mvc.perform(multipart("/api/evidences/check").file(photo)
+                .param("disasterEventId", String.valueOf(disasterId)).param("subject", "CLOSE_UP"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status")
+                        .value("SUITABLE"));
+        mvc.perform(multipart("/api/evidences/check").file(photo)
+                .param("disasterEventId", String.valueOf(disasterId)).param("subject", "FIELD_OVERVIEW"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status")
+                        .value("RETAKE"));
+        assertThat(reports.count()).isEqualTo(reportCount);
+        assertThat(evidences.count()).isEqualTo(evidenceCount);
+        assertThat(analyses.count()).isEqualTo(analysisCount);
     }
 
     private JsonNode body(ResultActions result) throws Exception {
@@ -150,8 +204,9 @@ class AiContractTest {
             server.createContext("/ai/", exchange -> {
                 String path = exchange.getRequestURI().getPath();
                 String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                REQUESTS.put(path, request);
-                String response = switch (path) {
+                boolean preview = request.contains("PHOTO-CHECK-");
+                if (!preview) REQUESTS.put(path, request);
+                String response = preview ? photoPreviewResponse(request) : switch (path) {
                     case "/ai/review" -> REVIEW_CALLS.incrementAndGet() == 1
                             ? """
                               {"success": false, "report_id": null, "result": null, "next_action": "MANUAL_INPUT",
@@ -165,7 +220,7 @@ class AiContractTest {
                         yield """
                               {"success": true, "report_id": "x",
                                "result": {"compared_observation_ids": ["%s"], "supplement_recommended": false},
-                               "next_action": "CREATE_SUPPLEMENT_DRAFT", "errors": [], "mode": "mock"}"""
+                               "next_action": "CREATE_SUPPLEMENT_DRAFT", "errors": [], "mode": "live"}"""
                                 .formatted(firstPrevious);
                     }
                     default -> "{\"success\": false, \"errors\": []}";
@@ -181,5 +236,16 @@ class AiContractTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+    private static String photoPreviewResponse(String request) {
+        JsonNode photo = new ObjectMapper().readTree(request).path("observation").path("evidences").get(0);
+        String evidenceId = photo.path("evidence_id").asString();
+        return """
+                {"success": true, "mode": "live", "result": {
+                  "evidence_quality": [{"evidence_id": "%s", "focus": "GOOD", "brightness": "GOOD"}],
+                  "satisfied_evidence": [{"type": "CLOSE_UP", "evidence_ids": ["%s"]}],
+                  "guidance": [{"target": "FIELD_OVERVIEW", "instruction": "밭 전경을 넓게 찍어 주세요."}]
+                }}
+                """.formatted(evidenceId, evidenceId);
     }
 }

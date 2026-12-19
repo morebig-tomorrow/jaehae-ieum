@@ -63,10 +63,12 @@ public class ReportService {
         Report report = new Report(request.disasterEventId(), request.farmerId(), idempotencyKey, clock.now());
         report.updateDraft(request.location(), request.region(), request.cropType(), request.cultivationAreaM2(),
                 request.initialDamageAreaM2(), null);
+        if (request.damageItems() != null) report.replaceDamageItems(request.damageItems());
         report = repository.save(report);
         Observation initial = observationService.createInitial(report.getId(), request.observedAt(), request.description(),
                 request.symptoms());
         evidenceService.attach(request.evidenceIds(), initial.getId());
+        evidenceService.validateDamageItems(initial.getId(), report.getDamageItems().stream().map(DamageItem::itemNo).toList());
         return report;
     }
 
@@ -95,12 +97,14 @@ public class ReportService {
         ReportRules.validateAreas(areas.cultivation(), areas.damage());
         report.updateDraft(request.location(), request.region(), request.cropType(), request.cultivationAreaM2(),
                 request.initialDamageAreaM2(), request.supplementUnavailableReason());
+        if (request.damageItems() != null) report.replaceDamageItems(request.damageItems());
         Observation initial = observationService.getInitial(id);
         if (request.observedAt() != null && request.observedAt().isAfter(clock.now())) {
             throw ApiException.badRequest("FUTURE_OBSERVED_AT", "관찰 시각이 현재(시연 시계 기준)보다 늦습니다.");
         }
         initial.updateInitialDraft(request.observedAt(), request.description(), request.symptoms());
         evidenceService.attach(request.evidenceIds(), initial.getId());
+        evidenceService.validateDamageItems(initial.getId(), report.getDamageItems().stream().map(DamageItem::itemNo).toList());
         return report;
     }
 

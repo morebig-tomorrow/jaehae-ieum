@@ -14,6 +14,7 @@ import com.example.jaehaeieum.disaster.DisasterEventService;
 import com.example.jaehaeieum.evidence.EvidenceService;
 import com.example.jaehaeieum.global.ApiException;
 import com.example.jaehaeieum.global.clock.DemoClock;
+import com.example.jaehaeieum.report.DamageItem;
 import com.example.jaehaeieum.report.Report;
 import com.example.jaehaeieum.report.ReportRepository;
 import com.example.jaehaeieum.report.ReportRules;
@@ -84,7 +85,7 @@ public class ObservationService {
      */
     @Transactional
     public Observation addFollowUp(Long reportId, OffsetDateTime observedAt, String description, List<String> symptoms,
-            java.math.BigDecimal estimatedDamageAreaM2, List<Long> evidenceIds, String idempotencyKey) {
+            java.math.BigDecimal estimatedDamageAreaM2, List<Long> evidenceIds, String idempotencyKey, List<ItemEstimate> itemEstimates) {
         if (idempotencyKey != null) {
             var existing = repository.findByIdempotencyKey(idempotencyKey);
             if (existing.isPresent()) {
@@ -101,11 +102,31 @@ public class ObservationService {
         validateObservedAt(observedAt);
         ReportRules.validateAreas(report.getCultivationAreaM2(), estimatedDamageAreaM2);
 
+        var items = report.getDamageItems().stream()
+                .collect(java.util.stream.Collectors.toMap(DamageItem::itemNo, item -> item));
+        var itemNos = items.keySet();
+        if (itemEstimates != null) {
+            var seen = new java.util.HashSet<Integer>();
+            for (ItemEstimate estimate : itemEstimates) {
+                if (!items.containsKey(estimate.itemNo()) || !seen.add(estimate.itemNo())) {
+                    throw ApiException.badRequest("INVALID_ITEM_ESTIMATE", "신고에 있는 피해 항목마다 물량을 한 번만 입력해 주세요.");
+                }
+                DamageItem item = items.get(estimate.itemNo());
+                ReportRules.validateAreas(item.totalAreaM2(), estimate.reportedQuantity().squareMetres());
+            }
+        }
+
         OffsetDateTime now = clock.now();
         DisasterEvent disaster = disasterEventService.get(report.getDisasterEventId());
+        var legacyArea = estimatedDamageAreaM2;
+        if (itemEstimates != null && !itemEstimates.isEmpty()) {
+            legacyArea = itemNos.size() == 1 ? itemEstimates.getFirst().reportedQuantity().squareMetres() : null;
+        }
         Observation saved = repository.save(Observation.followUp(reportId, observedAt, now, description, symptoms,
-                estimatedDamageAreaM2, disaster.isPastDeadline(now), idempotencyKey));
+                legacyArea, disaster.isPastDeadline(now), idempotencyKey));
+        if (itemEstimates != null) saved.setItemEstimates(itemEstimates);
         evidenceService.attach(evidenceIds, saved.getId());
+        evidenceService.validateDamageItems(saved.getId(), itemNos);
         fulfillCheckpoint(reportId, saved);
         events.publishEvent(new ObservationRecordedEvent(reportId, saved.getId(), saved.isAfterDeadline()));
         return saved;

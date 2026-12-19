@@ -4,6 +4,11 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import com.example.jaehaeieum.report.DamageItem;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
@@ -18,5 +23,6 @@ public record UpdateReportRequest(
         @Size(max = 2000) String description,
         @Size(max = 20) List<@Size(max = 50) String> symptoms,
         @Size(max = 1000) String supplementUnavailableReason,
-        List<Long> evidenceIds) {
+        List<Long> evidenceIds,
+        @Size(max = 10) List<@NotNull @Valid DamageItem> damageItems) {
 }

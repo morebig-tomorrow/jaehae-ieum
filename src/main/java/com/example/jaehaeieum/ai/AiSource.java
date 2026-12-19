@@ -1,7 +1,7 @@
 package com.example.jaehaeieum.ai;
 
-/** AI 결과가 고정 Mock 응답인지 실제 AI Service 응답인지 구분한다. */
+/** 저장된 분석의 출처. 기존 데이터에서 읽는 값도 유지한다. */
 public enum AiSource {
-    MOCK,
+    MOCK, // 이전에 저장된 분석 이력에서만 읽는다.
     LIVE
 }

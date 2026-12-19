@@ -4,6 +4,9 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
@@ -51,6 +54,9 @@ public class Observation {
     @Column(precision = 12, scale = 2)
     private BigDecimal estimatedDamageAreaM2;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    private List<ItemEstimate> itemEstimates;
+
     /** 제출 시점이 재해 사건의 신고 기한을 넘었는지. 제출 때 한 번 기록한다. */
     @Column(nullable = false)
     private boolean afterDeadline;
@@ -95,6 +101,14 @@ public class Observation {
         if (observedAt != null) this.observedAt = observedAt;
         if (description != null) this.description = description;
         if (symptoms != null) this.symptoms = List.copyOf(symptoms);
+    }
+
+    public void setItemEstimates(List<ItemEstimate> values) {
+        this.itemEstimates = List.copyOf(values);
+    }
+
+    public List<ItemEstimate> getItemEstimates() {
+        return itemEstimates == null ? List.of() : List.copyOf(itemEstimates);
     }
 
     public void markSubmitted(OffsetDateTime submittedAt, boolean afterDeadline) {

@@ -6,8 +6,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.springframework.stereotype.Component;
-
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -17,22 +15,28 @@ import tools.jackson.databind.node.ObjectNode;
  * AI Service가 준비되기 전 병렬 개발용 고정 응답. 결과 모양은 AI 계약 v0.2를 따르고, 내용은 시연 사례(노지감귤 우박)에 맞췄다.
  * 요청에 들어온 ID만 근거로 쓰고, 면적 증가율 같은 수치는 만들지 않는다.
  */
-@Component
-public class MockAiResponder {
+public class FixtureAiClient extends AiClient {
 
     /** 최초 신고에 있어야 할 기본 촬영 대상 */
     private static final List<String> REQUIRED_SUBJECTS = List.of("CLOSE_UP", "FIELD_OVERVIEW");
 
     private final ObjectMapper mapper;
 
-    public MockAiResponder(ObjectMapper mapper) {
+    public FixtureAiClient(AiProperties properties, ObjectMapper mapper) {
+        super(properties, mapper);
         this.mapper = mapper;
     }
 
     public record Response(ObjectNode result, String nextAction) {
     }
 
-    public Response respond(AiAgent agent, ObjectNode request) {
+    @Override
+    public AiCallResult call(AiAgent agent, ObjectNode request) {
+        Response response = respond(agent, request);
+        return new AiCallResult(response.result(), response.nextAction(), List.of(), AiSource.LIVE);
+    }
+
+    private Response respond(AiAgent agent, ObjectNode request) {
         return switch (agent) {
             case REVIEW -> review(request);
             case TEMPORAL -> temporal(request);
@@ -134,8 +138,8 @@ public class MockAiResponder {
         ArrayNode uncertainty = result.putArray("uncertainty");
         uncertainty.add("부패 여부는 현장 확인이 필요합니다.");
 
-        BigDecimal before = latestArea(previous, request.path("report").path("initial_damage_area_m2"));
-        BigDecimal after = decimal(current.path("estimated_damage_area_m2"));
+        BigDecimal before = latestArea(previous, request.path("report").path("damage_items").path(0).path("reported_quantity").path("value"));
+        BigDecimal after = decimal(current.path("item_estimates").path(0).path("reported_quantity").path("value"));
         boolean areaIncreased = before != null && after != null && after.compareTo(before) > 0;
         boolean supplement = areaIncreased || !currentEvidenceIds.isEmpty();
         ArrayNode reviewItems = result.putArray("review_items");
@@ -143,9 +147,11 @@ public class MockAiResponder {
                 currentEvidenceIds);
         result.put("supplement_recommended", supplement);
         result.put("supplement_reason", areaIncreased ? "농민 추정 피해 면적이 늘었습니다." : "새 증상이 기록되었습니다.");
-        ObjectNode area = result.putObject("area_change");
-        area.put("before_m2", before);
-        area.put("after_m2", after);
+        ObjectNode area = result.putArray("area_changes").addObject();
+        area.put("damage_item_no", 1);
+        area.putObject("before").put("value", before).put("unit", "㎡");
+        area.putObject("after").put("value", after).put("unit", "㎡");
+        area.put("increased", areaIncreased);
         area.put("source", "FARMER_ESTIMATE");
         area.put("is_official", false);
         ArrayNode all = result.putArray("evidence_ids");
@@ -244,7 +250,7 @@ public class MockAiResponder {
     private static BigDecimal latestArea(JsonNode previous, JsonNode fallback) {
         BigDecimal latest = decimal(fallback);
         for (JsonNode o : previous) {
-            BigDecimal value = decimal(o.path("estimated_damage_area_m2"));
+            BigDecimal value = decimal(o.path("item_estimates").path(0).path("reported_quantity").path("value"));
             if (value != null) latest = value;
         }
         return latest;

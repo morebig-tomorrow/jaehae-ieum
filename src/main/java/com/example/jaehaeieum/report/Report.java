@@ -2,6 +2,10 @@ package com.example.jaehaeieum.report;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -55,6 +59,9 @@ public class Report {
     @Column(precision = 12, scale = 2)
     private BigDecimal initialDamageAreaM2;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    private List<DamageItem> damageItems;
+
     /** 최초 신고 확정 시각 */
     private OffsetDateTime reportedAt;
 
@@ -100,6 +107,23 @@ public class Report {
         if (cultivationAreaM2 != null) this.cultivationAreaM2 = cultivationAreaM2;
         if (initialDamageAreaM2 != null) this.initialDamageAreaM2 = initialDamageAreaM2;
         if (supplementUnavailableReason != null) this.supplementUnavailableReason = supplementUnavailableReason;
+    }
+
+    public void replaceDamageItems(List<DamageItem> items) {
+        requireDraft();
+        ReportRules.validateDamageItems(items);
+        this.damageItems = List.copyOf(items);
+        DamageItem onlyItem = items.size() == 1 ? items.getFirst() : null;
+        this.cropType = items.isEmpty() ? null : items.getFirst().facilityName();
+        this.cultivationAreaM2 = onlyItem == null ? null : onlyItem.totalAreaM2();
+        this.initialDamageAreaM2 = onlyItem == null || onlyItem.reportedQuantity() == null
+                ? null : onlyItem.reportedQuantity().squareMetres();
+    }
+
+    public List<DamageItem> getDamageItems() {
+        if (damageItems != null) return List.copyOf(damageItems);
+        return cropType == null || cropType.isBlank() ? List.of()
+                : List.of(new DamageItem(1, cropType, cultivationAreaM2, DamageQuantity.squareMetres(initialDamageAreaM2)));
     }
 
     public void submit(String reportNumber, OffsetDateTime reportedAt) {

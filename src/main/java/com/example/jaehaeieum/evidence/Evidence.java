@@ -81,6 +81,16 @@ public class Evidence {
         this.observationId = observationId;
     }
 
+    private Integer damageItemNo;
+
+    public Integer getDamageItemNo() {
+        return damageItemNo;
+    }
+
+    void setDamageItemNo(Integer damageItemNo) {
+        this.damageItemNo = damageItemNo;
+    }
+
     public Long getId() {
         return id;
     }
