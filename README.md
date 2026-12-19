@@ -87,7 +87,7 @@ src/main/java/com/example/jaehaeieum/
 | AI 엔지니어 | 공통 AI 계약과 Mock, Agent 구현 |
 | 기획·디자인 | 화면 설계와 발표 시각화 |
 
-상세 API, 데이터 계약, 상태 전이는 [AGENTS.md](AGENTS.md)를 기준으로 한다.
+상세 API, 데이터 계약, 상태 전이는 [ARCHITECTURE.md](ARCHITECTURE.md), 기술 스택과 규약은 [TECH.md](TECH.md)를 기준으로 한다.
 
 ## 시연 시나리오
 

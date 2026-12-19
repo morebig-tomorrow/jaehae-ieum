@@ -1,0 +1,96 @@
+# TECH
+
+재해이음의 기술 스택, 개발 환경, 실행 방법, 기술 규약을 정리한다. 시스템 구조는 [ARCHITECTURE.md](ARCHITECTURE.md)를 본다.
+
+## 1. 기술 스택
+
+| 영역 | 구성 | 상태 |
+|---|---|---|
+| 언어·런타임 | Java 21 | 확정 |
+| Backend | Spring Boot 4.2.1, 모듈형 모놀리스 | 확정 |
+| 빌드 | Gradle (Kotlin DSL), Gradle Wrapper | 확정 |
+| base package | `com.example.jaehaeieum` | 확정 |
+| AI Service | FastAPI, Pydantic 스키마 검증 | 기본 제안 |
+| DB | PostgreSQL | 기본 제안 |
+| 파일 저장 | Object Storage | 기본 제안 |
+| LLM | 멀티모달(Vision) LLM | 미정 |
+| 화면 | 농민·관리자·현장조사용 웹. 프론트 전담이 없어 백엔드 A/B가 구현 | 방식 미정 |
+
+"기본 제안"과 "미정" 항목을 확정하면 이 표를 갱신한다.
+
+### 현재 의존성
+
+`build.gradle.kts` 에는 지금 다음만 있다.
+
+- `spring-boot-starter`
+- `spring-boot-starter-test` (test)
+
+web, JPA, DB 드라이버, validation 같은 의존성은 아직 없다. 추가할 때는 팀에 먼저 공유한다. 공통 빌드 파일을 여러 사람이 동시에 고치면 충돌이 나기 쉽다.
+
+### 쓰지 않는 것
+
+MVP에는 다음을 넣지 않는다.
+
+- 별도 마이크로서비스, 별도 Agent 서버
+- 과도한 추상화나 새 프레임워크
+- 복잡한 Agent orchestration (LangGraph는 핵심 흐름이 연결된 뒤에만 선택 적용)
+- 모델 학습, RAG, 실제 알림 발송, 좌표 기반 경로 최적화
+
+## 2. 개발 환경
+
+- JDK 21이 필요하다. Gradle toolchain이 21을 요구한다.
+- 빌드는 저장소에 포함된 Gradle Wrapper(`./gradlew`)로 한다.
+
+### 실행
+
+```bash
+./gradlew bootRun
+```
+
+### 테스트
+
+```bash
+./gradlew test
+```
+
+### 빌드
+
+```bash
+./gradlew build
+```
+
+## 3. 설정과 비밀값
+
+- API 키, AI Service URL, DB 접속 정보는 환경 변수로 넣는다. 소스와 `application.yaml` 에 실제 값을 쓰지 않는다.
+- 환경 변수 이름은 아직 정하지 않았다. 정하면 이 섹션에 표로 남긴다.
+- AI 실제 호출과 Mock 응답은 설정으로 전환하고, 어느 쪽 결과인지 응답과 화면에서 구분할 수 있게 한다.
+
+## 4. 기술 규약
+
+### API
+
+- 경로는 공통 prefix 아래에 둔다. prefix, 오류 응답 형식, 권한 처리는 팀 합의 후 이 섹션에 적는다.
+- 재시도할 수 있는 생성·제출 API(신고 생성, 관찰 등록, 업로드, 문서 생성)는 요청 식별자나 멱등성 키로 중복 생성을 막는다.
+
+### 데이터
+
+- 면적은 모두 m² 단위다. 음수와 경작 면적 초과는 코드에서 검증한다.
+- 미확인 값은 `UNKNOWN` 또는 `null` 로 둔다. `0` 이나 다른 확정 값으로 바꾸지 않는다.
+- 촬영 시각(`capturedAt`)과 제출 시각(`submittedAt`)은 따로 저장한다.
+- 사진은 Object Storage에 두고 DB에는 `storageKey` 만 저장한다. 화면용 URL은 조회할 때 만든다.
+- ID 타입, JSON 필드 표기(snake_case 또는 camelCase), DB 마이그레이션 담당은 미결 사항이다.
+
+### AI Client
+
+- 모든 AI 호출은 `ai/` 모듈의 공통 AI Client를 거친다. 모듈마다 HTTP 호출을 따로 만들지 않는다.
+- 신고·관찰 저장과 AI 호출은 분리한다. AI가 실패해도 저장은 끝나야 한다.
+- 타임아웃, 응답 오류, 스키마 검증 실패 시 AIAnalysis를 `FAILED` 로 기록하고 수동 입력이나 재시도를 제공한다.
+- 같은 분석의 중복 실행을 막는다. 이전 증거로 만든 결과를 최신 증거의 결과처럼 보여주지 않는다.
+- AI 입력에서 이름, 주민등록번호 같은 불필요한 개인정보를 뺀다.
+- 백엔드와 AI 엔지니어는 같은 Mock 응답으로 병렬 개발한다.
+
+## 5. 문서와 다이어그램
+
+- 아키텍처 다이어그램은 stack-diagram으로 만들었다. 원본은 `docs/diagrams/architecture.html`, 아이콘은 `docs/diagrams/icons/`, 결과 PNG는 `docs/images/` 에 있다.
+- 다시 만들 때는 원본 HTML을 고친 뒤 stack-diagram의 `build.py` 로 빌드하고, `render_png.py` 로 라이트·다크 PNG를 다시 찍는다. PNG 렌더에는 Playwright와 Chromium이 필요하다.
+- 빌드된 HTML은 폰트와 아이콘이 base64로 들어가 크기가 크므로 저장소에 넣지 않는다.
