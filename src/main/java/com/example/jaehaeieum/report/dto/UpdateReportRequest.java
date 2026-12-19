@@ -1,0 +1,22 @@
+package com.example.jaehaeieum.report.dto;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+
+/** 제출 전 초안 수정. null인 필드는 바꾸지 않는다. evidenceIds는 기존 사진에 더해 연결한다. */
+public record UpdateReportRequest(
+        @Size(max = 300) String location,
+        @Size(max = 100) String region,
+        @Size(max = 100) String cropType,
+        @PositiveOrZero BigDecimal cultivationAreaM2,
+        @PositiveOrZero BigDecimal initialDamageAreaM2,
+        OffsetDateTime observedAt,
+        @Size(max = 2000) String description,
+        @Size(max = 20) List<@Size(max = 50) String> symptoms,
+        @Size(max = 1000) String supplementUnavailableReason,
+        List<Long> evidenceIds) {
+}

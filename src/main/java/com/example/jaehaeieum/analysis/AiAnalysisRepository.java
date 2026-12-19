@@ -1,0 +1,17 @@
+package com.example.jaehaeieum.analysis;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import com.example.jaehaeieum.ai.AiAgent;
+
+public interface AiAnalysisRepository extends JpaRepository<AiAnalysis, Long> {
+
+    Optional<AiAnalysis> findByDedupKey(String dedupKey);
+
+    List<AiAnalysis> findByReportIdOrderByCreatedAtAscIdAsc(Long reportId);
+
+    Optional<AiAnalysis> findFirstByReportIdAndAgentTypeOrderByIdDesc(Long reportId, AiAgent agentType);
+}

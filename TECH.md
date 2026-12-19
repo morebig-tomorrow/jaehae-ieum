@@ -13,20 +13,21 @@
 | AI Service | FastAPI, Pydantic 스키마 검증 | 기본 제안 |
 | DB | PostgreSQL | 기본 제안 |
 | 파일 저장 | Object Storage | 기본 제안 |
-| LLM | 멀티모달(Vision) LLM | 미정 |
+| LLM | OpenAI 멀티모달(이미지 입력·구조화 출력) 모델. AI Service가 호출한다 | 공급자 확정, 모델 미정 |
 | 화면 | 농민·관리자·현장조사용 웹. 프론트 전담이 없어 백엔드 A/B가 구현 | 방식 미정 |
 
 "기본 제안"과 "미정" 항목을 확정하면 이 표를 갱신한다.
 
 ### 현재 의존성
 
-`build.gradle.kts` 에는 지금 다음만 있다.
+`build.gradle.kts` 의 의존성:
 
-- `spring-boot-starter`
+- `spring-boot-starter-webmvc`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`
+- `org.postgresql:postgresql` (runtime)
 - `spring-boot-docker-compose` (developmentOnly, 배포 jar에는 들어가지 않음)
-- `spring-boot-starter-test` (test)
+- 테스트: `spring-boot-starter-test`, `spring-boot-starter-webmvc-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter`, `testcontainers-postgresql`
 
-web, JPA, DB 드라이버, validation 같은 의존성은 아직 없다. 그래서 PostgreSQL 컨테이너는 뜨지만 앱이 아직 DB에 연결하지는 않는다. 추가할 때는 팀에 먼저 공유한다. 공통 빌드 파일을 여러 사람이 동시에 고치면 충돌이 나기 쉽다.
+JSON은 Spring Boot 4 기본인 Jackson 3(`tools.jackson.*`)을 쓴다. 의존성을 더할 때는 팀에 먼저 공유한다. 공통 빌드 파일을 여러 사람이 동시에 고치면 충돌이 나기 쉽다.
 
 ### 쓰지 않는 것
 
@@ -78,6 +79,8 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 ./gradlew test
 ```
 
+통합 테스트는 Testcontainers로 PostgreSQL을 띄우므로 Docker가 실행 중이어야 한다. AI는 Mock 모드로 돌고, AI 실패 경로는 닿지 않는 주소로 실제 호출해 확인한다.
+
 ### 빌드
 
 ```bash
@@ -87,7 +90,19 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 ## 3. 설정과 비밀값
 
 - API 키, AI Service URL, DB 접속 정보는 환경 변수로 넣는다. 소스와 `application.yaml` 에 실제 값을 쓰지 않는다.
-- 앱이 읽는 환경 변수 이름은 아직 정하지 않았다. 정하면 이 섹션에 표로 남긴다. 지금 있는 것은 compose의 포트 변수(`POSTGRES_PORT`)뿐이다.
+- 앱이 읽는 설정 (A 임시 이름, 팀 확인 필요):
+
+| 설정 키 | 환경 변수 | 기본값 | 용도 |
+|---|---|---|---|
+| `jaehae.ai.mode` | `JAEHAE_AI_MODE` | `mock` | `mock` 이면 고정 응답, `http` 면 AI Service 호출 |
+| `jaehae.ai.base-url` | `JAEHAE_AI_BASE_URL` | `http://localhost:8000` | AI Service 주소 |
+| `jaehae.ai.timeout` | - | `100s` | AI 호출 하나의 최대 대기 시간. AI 쪽 Agent 제한(90초)보다 길게 둔다 |
+| `jaehae.storage.local-dir` | `JAEHAE_STORAGE_DIR` | `./data/uploads` | 사진 저장 위치. 저장소에 넣지 않는다(`.gitignore`) |
+| `jaehae.demo.seed-data` | - | `true` | 비어 있는 DB에 가상 재해 사건(2026-12-06 우박) 등록 |
+| `jaehae.demo.clock-start` | - | `2026-12-07T09:00:00+09:00` | 시연 시계 시작 시각. 비우면 실제 현재 시각 |
+
+- DB 접속은 로컬에서는 compose가, 배포에서는 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` 로 넣는다.
+- compose의 포트 변수는 `POSTGRES_PORT` 다.
 - `docker-compose.yml` 의 DB 비밀번호는 로컬 개발 전용 값이다. 배포 환경에 그대로 쓰지 않는다.
 - AI 실제 호출과 Mock 응답은 설정으로 전환하고, 어느 쪽 결과인지 응답과 화면에서 구분할 수 있게 한다.
 
@@ -95,23 +110,28 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 
 ### API
 
-- 경로는 공통 prefix 아래에 둔다. prefix, 오류 응답 형식, 권한 처리는 팀 합의 후 이 섹션에 적는다.
-- 재시도할 수 있는 생성·제출 API(신고 생성, 관찰 등록, 업로드, 문서 생성)는 요청 식별자나 멱등성 키로 중복 생성을 막는다.
+- A 모듈은 `/api` 아래에 둔다. 요청·응답 JSON은 camelCase, AI Service와 주고받는 JSON은 snake_case다 (팀 확인 필요).
+- 오류 응답은 ProblemDetail에 업무 오류 코드 `code` 를 더한다. 형식은 ARCHITECTURE.md의 API 목록 섹션에 있다.
+- 로그인과 권한 검사는 MVP에 없다. 신고인은 요청 본문의 `farmerId` 로 받는다.
+- 재시도할 수 있는 생성·제출 API(신고 생성, 관찰 등록, 업로드, 문서 생성)는 `Idempotency-Key` 헤더로 중복 생성을 막는다. 같은 키로 다시 보내면 처음 결과를 돌려준다. 최초 신고 확정은 이미 확정된 신고에 다시 불러도 바뀌지 않는다.
+- 시각은 ISO-8601에 오프셋을 붙여 주고받고, 응답은 한국 시간(+09:00)으로 준다. 제출 시각과 재관찰 일정은 시연 시계(`global/clock/DemoClock`)를 따른다.
 
 ### 데이터
 
 - 면적은 모두 m² 단위다. 음수와 경작 면적 초과는 코드에서 검증한다.
 - 미확인 값은 `UNKNOWN` 또는 `null` 로 둔다. `0` 이나 다른 확정 값으로 바꾸지 않는다.
 - 촬영 시각(`capturedAt`)과 제출 시각(`submittedAt`)은 따로 저장한다.
-- 사진은 Object Storage에 두고 DB에는 `storageKey` 만 저장한다. 화면용 URL은 조회할 때 만든다.
-- ID 타입, JSON 필드 표기(snake_case 또는 camelCase), DB 마이그레이션 담당은 미결 사항이다.
+- 사진은 저장소(지금은 로컬 디스크)에 두고 DB에는 `storageKey` 만 저장한다. 화면용 URL은 조회할 때 만들고, AI Service에는 data URL로 보낸다.
+- 업로드는 JPEG·PNG만 받는다. HEIC 같은 형식은 화면에서 JPEG로 바꿔 올린다.
+- 스키마는 지금 `spring.jpa.hibernate.ddl-auto=update` 로 JPA가 맞춘다. 마이그레이션 도구와 담당자는 미결 사항이다.
 
 ### AI Client
 
 - 모든 AI 호출은 `ai/` 모듈의 공통 AI Client를 거친다. 모듈마다 HTTP 호출을 따로 만들지 않는다.
 - 신고·관찰 저장과 AI 호출은 분리한다. AI가 실패해도 저장은 끝나야 한다.
 - 타임아웃, 응답 오류, 스키마 검증 실패 시 AIAnalysis를 `FAILED` 로 기록하고 수동 입력이나 재시도를 제공한다.
-- 같은 분석의 중복 실행을 막는다. 이전 증거로 만든 결과를 최신 증거의 결과처럼 보여주지 않는다.
+- 같은 분석의 중복 실행을 막는다. 이전 증거로 만든 결과를 최신 증거의 결과처럼 보여주지 않는다. A 구현은 입력(관찰, 비교 대상, 사진 ID 목록)으로 만든 `dedupKey` 에 유니크 제약을 걸고, 실패한 분석은 키를 비워 재시도를 허용한다.
+- AI 호출은 트랜잭션 밖에서 한다. 분석 기록(PROCESSING)을 먼저 저장하고, 호출이 끝나면 COMPLETED나 FAILED로 바꾼다.
 - AI 입력에서 이름, 주민등록번호 같은 불필요한 개인정보를 뺀다.
 - 백엔드와 AI 엔지니어는 같은 Mock 응답으로 병렬 개발한다.
 

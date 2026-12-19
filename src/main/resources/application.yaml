@@ -1,3 +1,26 @@
 spring:
   application:
     name: jaehae-ieum
+  jpa:
+    open-in-view: false
+    hibernate:
+      # 임시 결정: 마이그레이션 도구를 정하기 전까지 JPA가 스키마를 맞춘다.
+      ddl-auto: update
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 50MB
+
+jaehae:
+  ai:
+    # mock: 고정 응답, http: AI Service 호출
+    mode: ${JAEHAE_AI_MODE:mock}
+    base-url: ${JAEHAE_AI_BASE_URL:http://localhost:8000}
+    timeout: 100s
+  storage:
+    local-dir: ${JAEHAE_STORAGE_DIR:./data/uploads}
+  demo:
+    # 시연 데이터(가상 재해 사건)를 비어 있는 DB에 넣는다.
+    seed-data: true
+    # 시연 시계 시작 시각. 비우면 실제 현재 시각으로 시작한다.
+    clock-start: 2026-12-07T09:00:00+09:00
