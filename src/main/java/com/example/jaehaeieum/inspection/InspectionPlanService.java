@@ -97,16 +97,14 @@ public class InspectionPlanService {
             request.put("waiting_days", Math.max(0, ChronoUnit.DAYS.between(
                     timeline.report().reportedAt().toLocalDate(), timeline.today())));
             request.put("admin_urgent", false);
-            var comparisons = request.putArray("temporal_results");
             for (var entry : timeline.entries()) {
+                var photoIds = entry.observation().evidences().stream().map(photo -> photo.id()).toList();
                 for (var analysis : entry.analyses()) {
-                    if (analysis.status() != AnalysisStatus.COMPLETED || analysis.result() == null) {
-                        continue;
-                    }
-                    switch (analysis.agentType()) {
-                        case REVIEW -> request.set("review_result", reviewForPlan(analysis.result()));
-                        case TEMPORAL -> comparisons.add(analysis.result());
-                        default -> { }
+                    // 지금 사진으로 만든 v0.9 검토만 쓴다. 이전 형식이나 대체된 사진의 결과는 이력으로만 남긴다.
+                    if (analysis.agentType() == AiAgent.REVIEW && analysis.status() == AnalysisStatus.COMPLETED
+                            && analysis.result().path("photos").isArray()
+                            && photoIds.containsAll(analysis.evidenceIds())) {
+                        request.set("review_result", analysis.result());
                     }
                 }
             }
@@ -161,24 +159,6 @@ public class InspectionPlanService {
 
     private long latestObservation(TimelineResponse timeline) {
         return timeline.entries().stream().mapToLong(entry -> entry.observation().id()).max().orElse(0);
-    }
-
-    private JsonNode reviewForPlan(JsonNode review) {
-        if (!(review instanceof ObjectNode result) || !result.path("guidance").isArray()) {
-            return review;
-        }
-        ObjectNode compatible = result.deepCopy();
-        var guidance = compatible.putArray("guidance");
-        for (var item : result.path("guidance")) {
-            String target = item.path("target").asString("");
-            int itemNo = item.path("damage_item_no").asInt(0);
-            if (!target.isBlank() && result.path("missing_evidence").valueStream()
-                    .anyMatch(missing -> target.equals(missing.path("type").asString())
-                            && itemNo == missing.path("damage_item_no").asInt(0))) {
-                guidance.add(item);
-            }
-        }
-        return compatible;
     }
 
     private boolean invalidEvidence(JsonNode items, Set<String> allowed) {

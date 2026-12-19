@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -39,8 +40,11 @@ class SupplementFlowTest {
     @Autowired
     DemoClock clock;
 
+    @Autowired
+    JdbcTemplate jdbc;
+
     @Test
-    void 시점_비교를_바탕으로_보완_초안을_한_번_저장하고_검토한다() throws Exception {
+    void 새_보완_요청은_만들지_않고_과거_기록은_조회하고_검토한다() throws Exception {
         clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
         long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
         String create = """
@@ -63,17 +67,20 @@ class SupplementFlowTest {
                         {"observedAt":"2026-12-07T08:30:00+09:00","description":"낙과",
                          "estimatedDamageAreaM2":1800}
                         """)).andExpect(status().isCreated())).get("id").asLong();
-        String analyze = "/api/observations/" + observationId + "/analyze";
-        long analysisId = body(mvc.perform(post(analyze)).andExpect(status().isOk())).get("id").asLong();
-        mvc.perform(post(analyze)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(analysisId));
+        // 추가 관찰을 저장해도 새 보완 요청서를 만들지 않는다.
+        mvc.perform(get(report + "/supplements")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
 
+        jdbc.update("""
+                INSERT INTO supplement_requests
+                    (report_id, observation_id, analysis_id, document, review_status, created_at, version)
+                VALUES (?, ?, ?, '{"aiSource":"LIVE"}', 'PENDING', now(), 0)
+                """, reportId, observationId, 900001L);
         JsonNode supplements = body(mvc.perform(get(report + "/supplements")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].reviewStatus").value("PENDING"))
-                .andExpect(jsonPath("$[0].analysisId").value(analysisId))
-                .andExpect(jsonPath("$[0].document.aiSource").value("LIVE"))
-                .andExpect(jsonPath("$[0].document.initialObservation.estimatedDamageAreaM2").value(1000))
-                .andExpect(jsonPath("$[0].document.currentObservation.estimatedDamageAreaM2").value(1800)));
+                .andExpect(jsonPath("$[0].observationId").value(observationId))
+                .andExpect(jsonPath("$[0].document.aiSource").value("LIVE")));
         mvc.perform(patch("/api/supplements/" + supplements.get(0).get("id").asLong())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reviewStatus\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk())

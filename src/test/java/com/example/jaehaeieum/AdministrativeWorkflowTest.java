@@ -3,7 +3,6 @@ package com.example.jaehaeieum;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -35,7 +34,7 @@ class AdministrativeWorkflowTest {
     @Autowired DemoClock clock;
 
     @Test
-    void 추가_피해를_보완하고_배치_승인부터_조사대장_확인까지_처리한다() throws Exception {
+    void 추가_피해를_기록하고_배치_승인부터_조사대장_확인까지_처리한다() throws Exception {
         clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
         long disasterId = body(mvc.perform(get("/api/disasters"))
                 .andExpect(status().isOk())).get(0).path("id").asLong();
@@ -64,22 +63,13 @@ class AdministrativeWorkflowTest {
                 .andExpect(jsonPath("$[0].id").value((int) reportId));
 
         clock.advanceDays(4);
-        long observationId = body(mvc.perform(post(report + "/observations")
+        mvc.perform(post(report + "/observations")
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"observedAt":"2026-12-11T08:00:00+09:00", "description":"낙과",
                          "symptoms":["낙과"],"itemEstimates":[
                              {"itemNo":1,"reportedQuantity":{"value":1800,"unit":"㎡"}},
                              {"itemNo":2,"reportedQuantity":{"value":50,"unit":"주"}}]}
-                        """)).andExpect(status().isCreated())).path("id").asLong();
-        String analyze = "/api/observations/" + observationId + "/analyze";
-        mvc.perform(post(analyze)).andExpect(status().isOk());
-        mvc.perform(post(analyze)).andExpect(status().isOk());
-        JsonNode supplements = body(mvc.perform(get(report + "/supplements")).andExpect(status().isOk()));
-        assertThat(supplements.size()).isEqualTo(1);
-        assertThat(supplements.get(0).path("reviewStatus").asString()).isEqualTo("PENDING");
-        mvc.perform(patch("/api/supplements/" + supplements.get(0).path("id").asLong())
-                .contentType(MediaType.APPLICATION_JSON).content("{\"reviewStatus\":\"ACCEPTED\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.reviewStatus").value("ACCEPTED"));
+                        """)).andExpect(status().isCreated());
         mvc.perform(get(report + "/inspection-plan")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.changeRequired").value(true));
         mvc.perform(get(report + "/timeline")).andExpect(status().isOk())

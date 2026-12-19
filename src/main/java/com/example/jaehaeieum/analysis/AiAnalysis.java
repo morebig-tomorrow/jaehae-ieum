@@ -45,7 +45,7 @@ public class AiAnalysis {
     @Column(nullable = false, length = 10)
     private AiSource source;
 
-    /** AI가 권한 다음 단계 (AI 계약 v0.2의 next_action). 실패하면 null */
+    /** AI가 권한 다음 단계 (AI 계약의 next_action). 실패하면 null */
     @Column(length = 40)
     private String nextAction;
 
@@ -60,7 +60,7 @@ public class AiAnalysis {
     @Column(nullable = false, length = 1000)
     private List<Long> evidenceIds;
 
-    /** 시점 비교 때 비교에 쓴 이전 관찰들 */
+    /** 과거 시점 비교 기록에서 비교에 쓴 이전 관찰들. 새 검토에서는 비어 있다. */
     @Convert(converter = LongListConverter.class)
     @Column(nullable = false, length = 1000)
     private List<Long> comparedObservationIds;
@@ -95,11 +95,6 @@ public class AiAnalysis {
         this.nextAction = nextAction;
         this.source = source;
         this.completedAt = completedAt;
-    }
-
-    /** AI가 실제로 비교에 썼다고 돌려준 관찰로 바꾼다. */
-    public void useComparedObservations(List<Long> observationIds) {
-        this.comparedObservationIds = List.copyOf(observationIds);
     }
 
     public void fail(String errorMessage, OffsetDateTime completedAt) {

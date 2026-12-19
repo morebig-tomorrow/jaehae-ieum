@@ -1,8 +1,8 @@
 package com.example.jaehaeieum.evidence;
 
 /**
- * 사진의 촬영 대상. AI 계약 v0.2의 PhotoSubject와 같은 값이다.
- * 같은 대상·구역끼리 비교해야 시점 비교 결과를 믿을 수 있다.
+ * 사진의 촬영 대상. AI 계약의 PhotoSubject와 같은 값이다.
+ * AI는 이 대상을 기준으로 사진이 적합한지, 다시 찍어야 하는지 판정한다.
  */
 public enum PhotoSubject {
     /** 피해 부위 근접 */

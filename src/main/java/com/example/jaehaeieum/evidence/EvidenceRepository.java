@@ -8,9 +8,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface EvidenceRepository extends JpaRepository<Evidence, Long> {
 
-    List<Evidence> findByObservationIdOrderByIdAsc(Long observationId);
+    List<Evidence> findByObservationIdAndReplacedAtIsNullOrderByIdAsc(Long observationId);
 
-    List<Evidence> findByObservationIdInOrderByIdAsc(Collection<Long> observationIds);
+    List<Evidence> findByObservationIdInAndReplacedAtIsNullOrderByIdAsc(Collection<Long> observationIds);
 
     Optional<Evidence> findByIdempotencyKey(String idempotencyKey);
 }

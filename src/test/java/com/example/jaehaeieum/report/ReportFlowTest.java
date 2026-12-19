@@ -24,7 +24,10 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.example.jaehaeieum.TestcontainersConfiguration;
-import com.example.jaehaeieum.analysis.SupplementRecommendedEvent;
+import com.example.jaehaeieum.ai.AiAgent;
+import com.example.jaehaeieum.ai.AiSource;
+import com.example.jaehaeieum.analysis.AiAnalysis;
+import com.example.jaehaeieum.analysis.AiAnalysisRepository;
 import com.example.jaehaeieum.global.clock.DemoClock;
 import com.example.jaehaeieum.observation.ObservationRecordedEvent;
 
@@ -32,7 +35,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 시연 1~6단계(최초 신고, AI 검토, 확정, 날짜 진행, 추가 제출, 비교)를 테스트용 AI 응답로 끝까지 돌린다.
+ * 시연 1~5단계(최초 신고, AI 검토, 확정, 날짜 진행, 추가 제출)를 테스트용 AI 응답으로 끝까지 돌린다.
  */
 @SpringBootTest(properties = "jaehae.storage.local-dir=build/test-uploads")
 @AutoConfigureMockMvc
@@ -52,8 +55,11 @@ class ReportFlowTest {
     @Autowired
     ApplicationEvents events;
 
+    @Autowired
+    AiAnalysisRepository analyses;
+
     @Test
-    void 최초_신고부터_추가_관찰_비교까지_원본을_보존한다() throws Exception {
+    void 최초_신고부터_추가_관찰까지_원본을_보존한다() throws Exception {
         clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
         long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
 
@@ -82,14 +88,14 @@ class ReportFlowTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_AREA"));
 
-        // 2. AI 검토: 농지 전경 사진이 없어 추가 촬영을 권한다. 고정 응답으로 검증한다.
+        // 2. AI 검토: 나무 전체와 농지 전경 사진이 없어 추가 촬영을 권한다. 고정 응답으로 검증한다.
         JsonNode review = body(mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk()));
         assertThat(review.get("analysis").get("status").asString()).isEqualTo("COMPLETED");
         assertThat(review.get("analysis").get("source").asString()).isEqualTo("LIVE");
         assertThat(review.get("analysis").get("nextAction").asString()).isEqualTo("REQUEST_MORE_EVIDENCE");
-        assertThat(review.get("analysis").get("result").get("evidence_quality").size()).isEqualTo(2);
+        assertThat(review.get("analysis").get("result").get("photos").size()).isEqualTo(2);
         assertThat(review.get("analysis").get("result").get("missing_evidence").get(0).get("type").asString())
-                .isEqualTo("FIELD_OVERVIEW");
+                .isEqualTo("WHOLE_TREE");
         assertThat(review.get("analysis").get("result").has("missing_fields")).isFalse();
         JsonNode reviewAgain = body(mvc.perform(post("/api/reports/" + reportId + "/review")));
         assertThat(reviewAgain.get("analysis").get("id").asLong()).isEqualTo(review.get("analysis").get("id").asLong());
@@ -124,19 +130,14 @@ class ReportFlowTest {
         assertThat(followUpReplay.get("id").asLong()).isEqualTo(followUpId);
         assertThat(events.stream(ObservationRecordedEvent.class).count()).isEqualTo(1);
 
-        // 6. 이전 관찰과 비교한다. 비교 대상과 사용한 사진이 남고, 보완 권장 이벤트가 한 번만 나간다.
-        JsonNode analysis = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze"))
-                .andExpect(status().isOk()));
-        assertThat(analysis.get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(ids(analysis.get("comparedObservationIds"))).containsExactly(initialObservationId);
-        assertThat(analysis.get("nextAction").asString()).isEqualTo("CREATE_SUPPLEMENT_DRAFT");
-        assertThat(analysis.get("result").get("comparability").asString()).isEqualTo("SAME");
-        assertThat(analysis.get("result").get("area_changes").get(0).get("is_official").asBoolean()).isFalse();
-        assertThat(ids(analysis.get("evidenceIds"))).containsExactly(photo1, photo2, photo3, photo4, photo5);
-        assertThat(analysis.get("result").get("supplement_recommended").asBoolean()).isTrue();
-        JsonNode analysisAgain = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze")));
-        assertThat(analysisAgain.get("id").asLong()).isEqualTo(analysis.get("id").asLong());
-        assertThat(events.stream(SupplementRecommendedEvent.class).count()).isEqualTo(1);
+        // 추가 관찰은 저장만 한다. 시점 비교 API는 없고, 예전에 만든 비교 기록은 타임라인에 그대로 보인다.
+        mvc.perform(post("/api/observations/" + followUpId + "/analyze")).andExpect(status().isNotFound());
+        assertThat(analyses.findByReportIdAndSourceOrderByCreatedAtAscIdAsc(reportId, AiSource.LIVE))
+                .extracting(AiAnalysis::getAgentType).containsExactly(AiAgent.REVIEW);
+        var past = new AiAnalysis(reportId, followUpId, AiAgent.TEMPORAL, AiSource.LIVE, List.of(photo1, photo3),
+                List.of(initialObservationId), null, clock.now());
+        past.complete("{\"comparability\":\"SAME\"}", "CREATE_SUPPLEMENT_DRAFT", AiSource.LIVE, clock.now());
+        analyses.save(past);
 
         // 타임라인: 최초 1,000㎡와 추가 1,800㎡가 따로 남는다.
         JsonNode timeline = body(mvc.perform(get("/api/reports/" + reportId + "/timeline")).andExpect(status().isOk()));
@@ -145,7 +146,10 @@ class ReportFlowTest {
         assertThat(entries.get(0).get("observation").get("observationType").asString()).isEqualTo("INITIAL");
         assertThat(entries.get(0).get("observation").get("estimatedDamageAreaM2").decimalValue()).isEqualByComparingTo("1000");
         assertThat(entries.get(1).get("observation").get("estimatedDamageAreaM2").decimalValue()).isEqualByComparingTo("1800");
-        assertThat(entries.get(1).get("analyses").size()).isEqualTo(1);
+        JsonNode pastAnalysis = entries.get(1).get("analyses").get(0);
+        assertThat(pastAnalysis.get("agentType").asString()).isEqualTo("TEMPORAL");
+        assertThat(pastAnalysis.get("result").get("comparability").asString()).isEqualTo("SAME");
+        assertThat(ids(pastAnalysis.get("comparedObservationIds"))).containsExactly(initialObservationId);
         assertThat(timeline.get("report").get("initialDamageAreaM2").decimalValue()).isEqualByComparingTo("1000");
         assertThat(timeline.get("checkpoints").get(0).get("state").asString()).isEqualTo("DUE");
         assertThat(timeline.get("checkpoints").get(1).get("state").asString()).isEqualTo("RECORDED");

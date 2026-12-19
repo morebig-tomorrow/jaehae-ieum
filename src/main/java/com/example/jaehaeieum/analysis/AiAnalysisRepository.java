@@ -16,4 +16,7 @@ public interface AiAnalysisRepository extends JpaRepository<AiAnalysis, Long> {
 
     Optional<AiAnalysis> findFirstByReportIdAndAgentTypeAndSourceOrderByIdDesc(
             Long reportId, AiAgent agentType, AiSource source);
+
+    Optional<AiAnalysis> findFirstByReportIdAndAgentTypeAndSourceAndStatusOrderByIdDesc(
+            Long reportId, AiAgent agentType, AiSource source, AnalysisStatus status);
 }

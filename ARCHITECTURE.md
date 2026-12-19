@@ -34,8 +34,8 @@ src/main/java/com/example/jaehaeieum/
 ├── report/        # A  신고 초안, 제출, 원본 보존, 상세 조회 (관리자 목록 조회는 B와 협의)
 ├── observation/   # A  최초·추가 관찰, 피해 타임라인
 ├── evidence/      # A  사진 업로드, 메타데이터
-├── analysis/      # A  AI 검토·비교 결과와 이력
-├── supplement/    # B  보완 자료 검토 상태와 기록
+├── analysis/      # A  AI 신고 검토 결과와 이력
+├── supplement/    # B  저장된 보완 요청의 검토 상태와 기록
 ├── allocation/    # B  조사팀, 가용 시간, 배정 제약과 승인
 ├── inspection/    # B  조사 계획, 체크리스트, 현장 측정값
 ├── document/      # B  조사대장 초안과 버전
@@ -48,7 +48,6 @@ src/main/java/com/example/jaehaeieum/
 - 다른 모듈의 테이블을 직접 수정하지 않는다. 소유 모듈의 서비스나 합의된 인터페이스를 호출한다.
 - Report 상태 갱신은 A의 Report 서비스가 제공하는 전이 메서드를 B가 호출한다.
 - 관리자 신고 목록은 Report의 공개 조회 기능을 쓴다. B가 Report의 영속성 구조를 바꾸거나 복제하지 않는다.
-- 추가 분석 결과가 보완 검토를 요구하면 A가 이벤트를 발행하고 B가 보완 요청을 생성한다.
 - 새 관찰 이벤트를 받으면 B가 조사 계획·배정에 "변경 필요"를 표시한다. B는 확정 배정을 자동으로 바꾸지 않는다.
 
 ### A가 B에 제공하는 것 (A 임시 구현, 팀 확인 필요)
@@ -59,7 +58,6 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 |---|---|---|
 | `report.ReportSubmittedEvent(reportId, reportNumber)` | 최초 신고 확정 | 조사 계획 생성(`/ai/plan`) |
 | `observation.ObservationRecordedEvent(reportId, observationId, afterDeadline)` | 추가 관찰 등록 | 조사 계획·배정에 "변경 필요" 표시. afterDeadline이면 공식 보완 접수 여부 검토 |
-| `analysis.SupplementRecommendedEvent(reportId, observationId, analysisId)` | 시점 비교 결과 보완 권장 | 보완 요청서 초안(`/ai/document`)과 SupplementRequest(PENDING) 생성 |
 
 호출해서 쓰는 공개 메서드:
 
@@ -75,7 +73,7 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 | Report | id, reportNumber(확정 때 부여), disasterEventId, farmerId, location, region(권역), cropType, cultivationAreaM2, initialDamageAreaM2, reportedAt, status, monitoringStatus, supplementUnavailableReason(nullable, 보완 불가 사유) | A |
 | Observation | id, reportId, observationType(INITIAL / FOLLOW_UP), observedAt, submittedAt, description, symptoms(증상 목록), estimatedDamageAreaM2, afterDeadline | A |
 | MonitoringCheckpoint | id, reportId, dayNumber, dueDate, tasks, observationId(기록되면 연결) | A |
-| Evidence | id, observationId 또는 현장조사 참조, storageKey, originalFilename, contentType, capturedAt, uploadedAt, source(FARMER / INSPECTOR), subject(촬영 대상, AI 계약의 PhotoSubject) | A (조사 사진은 B 협의) |
+| Evidence | id, observationId 또는 현장조사 참조, storageKey, originalFilename, contentType, capturedAt, uploadedAt, source(FARMER / INSPECTOR), subject(촬영 대상, AI 계약의 PhotoSubject), replacedAt(nullable, 초안에서 새 사진으로 대체한 시각) | A (조사 사진은 B 협의) |
 | AIAnalysis | id, reportId, observationId, agentType, status, source(LIVE), nextAction, result, errorMessage, evidenceIds, comparedObservationIds, createdAt, completedAt | A·B 공통 계약, A 관리 |
 | SupplementRequest | id, reportId, observationId, document, reviewStatus | B |
 | Team | id, availableMinutes, permittedRegions | B |
@@ -99,7 +97,7 @@ Inspection    1 ── N Document
 구현보고서의 데이터 표는 요약본이다. 둘이 다르면 이 문서를 따른다.
 
 - Evidence는 `image_url` 대신 `storageKey` 를 저장하고, 화면용 URL은 조회할 때 만든다.
-- AIAnalysis의 `reportId`, `comparedObservationIds`, `status` 는 시점별 비교 근거를 남기기 위해 유지한다. 비교 대상은 AI 계약에 맞춰 여러 관찰을 담는다.
+- AIAnalysis의 `comparedObservationIds` 는 과거 시점 비교 기록을 읽기 위해 유지한다. 새 신고 검토에서는 비어 있다.
 - Document는 Inspection의 필드로 합치지 않고 별도 엔티티로 버전을 관리한다.
 
 A 모듈의 구현 기준(팀 확인 필요):
@@ -136,21 +134,19 @@ SupplementReviewStatus:  PENDING -> ACCEPTED / DEFERRED / NEEDS_REVIEW
 
 ### 최초 신고
 
-초안을 만들기 전 `POST /api/evidences/check`에 사진 한 장, `disasterEventId`, `subject`를 multipart로 보낸다. 백엔드는 [AI 계약 v0.7](https://github.com/morebig-tomorrow/jaehae-ieum-ai/pull/17)의 `/ai/photo-check`에 확인 ID, 재해 유형·이름, 촬영 대상과 사진 data URL을 전달한다. `SUITABLE` 또는 `RETAKE`와 AI 안내 문구를 반환하며, 실패하거나 응답 형식이 맞지 않으면 `UNAVAILABLE`을 반환한다. 초안 전 사진 확인에서는 신고, 사진 파일, 분석 이력을 생성하지 않는다. 초안을 만들 때 최종 선택한 사진만 기존 업로드 API로 저장하고, 초안 이후에는 `/ai/review`로 신고와 사진을 검토한다.
+사진을 등록할 때는 AI를 부르지 않는다. 사진별 적합·다시 찍기 판정은 초안을 만든 뒤 `/ai/review` 한 번으로 신고 검토와 함께 받는다([AI 계약 v0.9](https://github.com/morebig-tomorrow/jaehae-ieum-ai/pull/19)).
 
 1. 웹에서 `POST /evidences` 로 사진을 올리고 `POST /reports` 로 초안과 초기 Observation을 만든다. 등록 농지가 한 곳이면 주소, 권역, 작물, 경작 면적을 가져온다. 여러 곳이면 농민이 초안에서 해당 농지를 고른다. 새 사진 초안의 최초 관찰 시각은 앱에 사진을 기록한 시각이다. 사진 자체의 촬영 시각은 별도로 보존하며 알 수 없으면 비워 둔다.
-2. `POST /reports/{id}/review`: 필수 입력은 백엔드가 검증하고, 사진은 `/ai/review` 가 분석한다. 결과는 AIAnalysis로 저장한다.
-3. 필요하면 사진을 더 올리고 재검토한다. 보완이 불가능하면 사유를 기록한다.
+2. `POST /reports/{id}/review`: 필수 입력은 백엔드가 검증하고, 사진은 `/ai/review` 가 분석한다. 결과는 AIAnalysis로 저장한다. 이미 분석한 사진은 이전 결과를 넘겨 다시 분석하지 않는다.
+3. `next_action=RETAKE_PHOTOS` 이면 다시 찍은 사진을 `POST /evidences` 로 올리고 `PATCH /reports/{id}` 에 `evidenceIds`(새 사진)와 `replacedEvidenceIds`(이전 사진)를 함께 보낸 뒤 재검토한다. 사진을 더할 때는 `evidenceIds` 만 보낸다. 다시 찍기와 추가 촬영은 권장일 뿐 제출을 막지 않는다. 사진이 한 장도 없으면 보완 불가 사유를 기록해야 제출할 수 있다.
 4. 농민이 초안을 확인하고 직접 제출하면 `POST /reports/{id}/submit` 이 원본과 초기 증거를 확정하고 기본 재관찰 일정(3일 차, 5일 차)을 등록한다. 주소, 권역, 작물, 최초 관찰 시각은 제출에 필요하다. 경작 면적과 농민 추정 피해 면적이 미확인이면 `null` 로 제출할 수 있다. 공무원 신고 목록에는 제출된 건이 표시된다.
 
 AI 호출이 실패해도 1, 3, 4는 진행된다.
 
-### 추가 관찰과 비교
+### 추가 관찰
 
 1. `POST /reports/{id}/observations`: 같은 사건에 새 Observation을 추가한다. 재해·농지 정보는 기존 사건에서 가져온다.
-2. `POST /observations/{id}/analyze`: 이전·현재 증거를 `/ai/temporal` 로 비교하고, 비교 대상 관찰 ID와 사용한 증거 ID를 함께 저장한다.
-3. 보완이 권장되면 `/ai/document` 로 보완 요청서 초안을 만들고 SupplementRequest를 PENDING으로 생성한다.
-4. 조사 계획·배정에 "변경 필요" 표시를 남긴다.
+2. 조사 계획·배정에 "변경 필요" 표시를 남긴다.
 
 ### 조사와 문서
 
@@ -174,7 +170,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /reports | 신고 초안과 초기 관찰 생성. `Idempotency-Key` 헤더 지원 | A | 구현 |
 | GET | /reports/{id} | 신고 상세(최초 관찰, 사진, 최근 AI 검토, 빠진 필수 입력) | A | 구현 |
 | GET | /farmers/{farmerId}/reports | 농민 화면의 내 신고 목록(초안 포함, 최신순). 관리자 목록과 별개 | A | 구현 |
-| PATCH | /reports/{id} | 제출 전 초안 수정. 확정 후에는 409 | A | 구현 |
+| PATCH | /reports/{id} | 제출 전 초안 수정. `replacedEvidenceIds` 로 사진 대체. 확정 후에는 409 | A | 구현 |
 | POST | /reports/{id}/review | 신고서·사진 AI 검토. 재검토도 같은 API. 입력이 같으면 이전 결과 반환 | A | 구현 |
 | POST | /reports/{id}/submit | 최초 신고 확정, 업무 번호 부여, 기본 재관찰 일정 등록. 사진이 없으면 보완 불가 사유 필수 | A | 구현 |
 | POST | /evidences | 사진 업로드(multipart: file, capturedAt, source, subject), 식별자 반환. JPEG·PNG만 받는다. `Idempotency-Key` 지원 | A | 구현 |
@@ -183,7 +179,6 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /reports/{id}/observations | 추가 관찰 등록. `Idempotency-Key` 지원. 기한 후 자료도 저장 | A | 구현 |
 | GET | /observations/{id} | 관찰 하나와 사진 | A | 구현 |
 | GET | /reports/{id}/timeline | 관찰, 사진, 분석, 재관찰 일정 조회. 보완 이력은 보완 요청 조회 API 사용 | A | 구현 |
-| POST | /observations/{id}/analyze | 이전 관찰 전체(최초 신고 포함)와 비교. 보완 권장 시 SupplementRecommendedEvent 발행 | A | 구현 |
 | GET | /disasters | 재해 사건 목록 (신고 양식용) | A | 구현 |
 | GET | /demo/clock | 시연 시계 현재 시각 | A | 구현 |
 | POST | /demo/clock/advance | 시연 날짜 진행 (`{"days": 2}`) | A | 구현 |
@@ -204,7 +199,27 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /reports/{id}/documents/{documentId}/confirm | 최신 버전 확인, Report를 CONFIRMED로 전이. 확인된 문서를 200으로 반환하며 재호출 시 확인 시각을 유지. 이전 버전은 409 | B | 구현 |
 | PATCH | /reports/{id}/documents/{documentId}/opinion | 최신 초안의 담당자 의견(`opinions`)을 새 버전으로 저장. 조사 측정값과 기존 버전은 보존 | B | 구현 |
 
-오류 응답은 RFC 9457 ProblemDetail(`status`, `title`, `detail`)에 업무 오류 코드 `code` 를 더한다. 예: `MISSING_FIELDS`, `INVALID_AREA`, `REPORT_ALREADY_SUBMITTED`, `EVIDENCE_OR_REASON_REQUIRED`, `NOTHING_TO_COMPARE`.
+### 초안 사진 대체
+
+`PATCH /reports/{id}` 의 `replacedEvidenceIds` 는 초안에서 뺄 이전 사진이다. 대신할 새 사진을 같은 요청의 `evidenceIds` 에 담는다.
+
+- 이전 사진의 파일, 메타데이터, 관찰 연결, 과거 분석은 지우지 않는다. `replacedAt` 만 기록하고 신고 상세, 타임라인, 다음 AI 검토의 현재 사진에서 뺀다. 이전 사진은 `GET /evidences/{id}` 로 계속 조회할 수 있다.
+- 새 사진을 연결하지 못하면 대체도 함께 취소된다. 같은 요청을 다시 보내면 바뀌는 것 없이 200을 돌려준다.
+- 초안 수정과 최초 신고 확정은 신고 행을 잠그고 처리한다. 확정 뒤에는 사진을 대체할 수 없다.
+
+| 잘못된 요청 | 응답 |
+|---|---|
+| 없는 사진 ID | 404 `NOT_FOUND` |
+| 다른 신고의 사진이거나 이 초안에 연결되지 않은 사진 | 400 `EVIDENCE_NOT_IN_DRAFT` |
+| 새 사진 수가 대체할 사진보다 적음(이미 초안에 있는 사진은 세지 않음) | 400 `REPLACEMENT_REQUIRED` |
+| 같은 ID를 `evidenceIds` 와 `replacedEvidenceIds` 에 함께 보냄 | 400 `INVALID_REPLACEMENT` |
+| 이미 대체된 사진을 다른 사진으로 다시 대체하거나 초안에 다시 연결 | 409 `EVIDENCE_REPLACED` |
+| 새 사진이 다른 관찰에 이미 연결됨 | 409 `EVIDENCE_ALREADY_ATTACHED` |
+| 확정된 신고 | 409 `REPORT_ALREADY_SUBMITTED` |
+
+### 오류 응답
+
+오류 응답은 RFC 9457 ProblemDetail(`status`, `title`, `detail`)에 업무 오류 코드 `code` 를 더한다. 예: `MISSING_FIELDS`, `INVALID_AREA`, `REPORT_ALREADY_SUBMITTED`, `EVIDENCE_OR_REASON_REQUIRED`.
 
 ### 조사팀 배치 동작
 
@@ -215,23 +230,20 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 ## 7. AI Service 계약
 
-필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (Review v0.8, Photo Check v0.7)가 기준이다. 아래에서 Review와 Temporal은 Backend A의 반영 범위를 설명한다. Backend B는 같은 입력 계약으로 계획 및 두 문서 형식을 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
+필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.9)가 기준이다. Review는 Backend A, 조사 계획과 조사대장은 Backend B가 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
 
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
-| POST /ai/photo-check | 초안 작성 전 사진 한 장 확인 / P0 | `check_id`, `disaster_type`, `disaster_name`, `subject`, `image_url` | status(SUITABLE / RETAKE), message. `facility_name`은 AI 계약에서 선택이며 현재 전송하지 않음 | READY_TO_SUBMIT / REQUEST_MORE_EVIDENCE |
-| POST /ai/review | 신고서 AI 검토, 재검토 / P0 | `report`, `observation`(최초 관찰, 사진 포함) | observed_damage[], evidence_quality[](사진별), consistency, satisfied_evidence[], missing_evidence[], guidance[], farmer_message, review_items[], recheck_recommended | REQUEST_MORE_EVIDENCE / READY_TO_SUBMIT |
-| POST /ai/temporal | 추가 관찰 제출 / P0 | `report`, `previous_observations[]`(최초 신고 포함, 시간순), `current_observation` | current_observation_id, compared_observation_ids[], new_observations[], persistent_observations[], comparison[], comparability(SAME / DIFFERENT / UNKNOWN), uncertainty[], review_items[], supplement_recommended, area_changes[](항목별 신고인 추정값, is_official=false), evidence_ids[] | CREATE_SUPPLEMENT_DRAFT / RECORD_ONLY |
-| POST /ai/plan | 신고 접수, 자료 갱신, 현장조사 준비 / P0 | `report`, `observations[]`, 검토·비교 결과, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes, priority_reasons[] | READY_FOR_ALLOCATION |
-| POST /ai/document | 보완 권장, 현장조사 완료 / P0 | `document_type`(SUPPLEMENT_REQUEST / INSPECTION_REGISTER)에 따라 다름 | 의견 문장, 미확인 항목, 근거 ID만. 아래 문서 필드 매핑 섹션 참고 | AWAIT_OFFICER_REVIEW |
-| POST /ai/monitor | 최초 신고 확정 / P1 | `report`, observed_damage[], recent_observations[] | monitoring_required, reason, checkpoints[{day, tasks[], photo_targets[]}], disclaimer | SCHEDULE_MONITORING / NONE |
+| POST /ai/review | 신고서 AI 검토, 재검토 / P0 | `report`, `observation`(최초 관찰, 현재 사진 전부), `required_subjects` | photos[](사진별 status SUITABLE / RETAKE, issues[], message, findings[], reused), observed_damage[], consistency, satisfied_evidence[], missing_evidence[], guidance[], farmer_message, review_items[] | RETAKE_PHOTOS / REQUEST_MORE_EVIDENCE / READY_TO_SUBMIT |
+| POST /ai/plan | 최초 신고 확정 / P0 | `report`, `observations[]`(최초 관찰만), `review_result`, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes, priority_reasons[] | READY_FOR_ALLOCATION |
+| POST /ai/document | 현장조사 완료 / P0 | `document_type=INSPECTION_REGISTER`, `report`, `observations[]`(최초 관찰만), `inspection` | 의견 문장, 미확인 항목, 근거 ID만. 아래 문서 필드 매핑 섹션 참고 | AWAIT_OFFICER_REVIEW |
 
-- Review v0.8의 `guidance[].target`은 `missing_evidence[].type` 코드와 일치하며, 피해 항목 번호도 함께 비교한다. `evidence_quality[].note`는 문제가 없으면 null이고, `overall` 계산에는 `coverage`를 사용하지 않는다.
-- 초안을 다시 검토하면 v0.8 결과를 생성하거나 같은 입력의 v0.8 결과를 사용한다. 이전 분석은 이력에 보존하며, 조사 계획 요청에는 누락 증거와 코드·항목 번호가 일치하는 안내만 전달한다.
+- `guidance[].target` 은 `missing_evidence[].type` 과 같은 촬영 대상 코드이며, 피해 항목 번호도 함께 비교한다. 다시 찍을 사진만 있는 대상은 `missing_evidence` 에 없다.
+- 중복 방지 키는 `REVIEW:v09` 로 시작한다. v0.8 이하 결과는 이력에만 남기고 재사용하지 않는다. 조사 계획에는 `photos[]` 가 있고 대체된 사진을 쓰지 않은 검토 결과만 보낸다.
 - 필수 입력 누락은 백엔드가 코드로 검사한다. `/ai/review` 결과에 `missing_fields` 는 없다.
 - 응답의 모든 `evidence_ids` 에는 요청에 있던 ID만 담긴다.
 
-5개 Agent는 논리 역할이다. 공통 LLM 클라이언트와 JSON 스키마를 공유하는 함수 3~4개로 구현한다. Monitoring은 Review에 합치고, Inspection/Planning과 Document는 코드를 재사용한다. LangGraph는 핵심 흐름이 연결된 뒤에만 선택 적용한다.
+Review, Inspection/Planning, Document는 논리 역할이다. 공통 LLM 클라이언트와 JSON 스키마를 공유하는 함수로 구현한다. 재관찰 안내는 AI가 아니라 백엔드의 고정 일정으로 만든다. LangGraph는 핵심 흐름이 연결된 뒤에만 선택 적용한다.
 
 ### 공통 응답
 
@@ -255,16 +267,17 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 - **ID**: `report_id`, `observation_id`, `evidence_id`, `disaster_event_id` 는 모두 문자열이다. `report_id` 는 업무 번호이고, 확정 전에는 `DRAFT-{id}` 다.
 - **ReportInput**: report_id, disaster_event_id, disaster_type(재해 사건 코드), disaster_name, disaster_occurred_at(날짜 `YYYY-MM-DD`), reported_at, region, damage_items[]. 항목 번호는 1~10이고 중복할 수 없다. 각 항목은 facility_name, total_area_m2, reported_quantity(값과 단위)를 갖는다. 신고인 식별자와 주소(`location`)는 보내지 않는다.
-- **ObservationInput**: observation_id, observation_type, observed_at, submitted_at, description, symptoms[], item_estimates[], evidences[]. 최초 피해물량은 ReportInput.damage_items에 포함한다. 추가 관찰의 추정값은 item_estimates에 항목 번호, 값, 단위를 함께 보낸다.
-- **EvidenceInput**: evidence_id, image_url, captured_at, subject, source.
+- **ObservationInput**: observation_id, observation_type, observed_at, submitted_at, description, symptoms[], evidences[]. 최초 피해물량은 ReportInput.damage_items에 포함한다. 추가 관찰(`FOLLOW_UP`)과 항목별 추정값(`item_estimates`)은 AI 계약에서 빠져 보내지 않는다. 추가 관찰의 추정값은 백엔드가 조사대장에 직접 매핑한다.
+- **EvidenceInput**: evidence_id, image_url, captured_at, subject, source, damage_item_no, photo_analysis.
+- **이전 사진 분석 재사용**: 가장 최근 `COMPLETED` 검토의 `result.photos[]` 에서 `evidence_id` 와 `subject` 가 지금 사진과 같은 항목을 `photo_analysis` 로 그대로 보내고 `image_url` 은 생략한다. 짝이 없는 사진만 `image_url` 을 보낸다.
+- **required_subjects**: 재해 유형별 촬영 대상. 웹 `disaster-forms.ts` 의 `photoDefaults` 와 같은 값·순서이며 한쪽을 바꾸면 함께 바꾼다. `STRONG_WIND` 는 DAMAGE_ZONE, WHOLE_TREE, FIELD_OVERVIEW. `FLOODING`, `HEAVY_RAIN` 은 DAMAGE_ZONE, FIELD_OVERVIEW, CLOSE_UP. 그 밖은 CLOSE_UP, WHOLE_TREE, FIELD_OVERVIEW.
 - **사진 전달**: `image_url` 에 data URL(`data:image/jpeg;base64,...`)을 넣는다. 사진이 로컬 디스크에 있고 배포 위치와 서비스 간 인증이 정해지지 않아서다. Object Storage가 정해지면 서명 URL을 다시 검토한다. 요청 크기를 줄이려고 업로드는 JPEG·PNG만 받는다.
 - **시간 제한**: 백엔드 호출 제한(`jaehae.ai.timeout`)은 100초다. AI 쪽 `AGENT_TIMEOUT_SECONDS`(기본 90초)보다 길게 둔다.
-- **시점 비교 결과 저장**: 응답의 `compared_observation_ids` 를 AIAnalysis.comparedObservationIds에 저장한다. 응답에 없으면 보낸 이전 관찰 전체를 저장한다. `next_action=CREATE_SUPPLEMENT_DRAFT` 이거나 `supplement_recommended=true` 면 SupplementRecommendedEvent를 발행한다.
 
 ### 보완 요청 조회와 검토
 
-- 보완 요청은 시점 비교 분석당 한 건을 저장한다. 응답의 `analysisId`와 `observationId`로 기존 타임라인 항목과 연결할 수 있다.
-- `document`에는 신고 정보, 최초·추가 관찰 기록, `aiOpinion`과 `aiSource`를 담는다. AI 호출이 실패하면 신고와 관찰 기록만 담은 `PENDING` 초안을 저장하고 `nextAction`으로 `MANUAL_INPUT`을 반환한다.
+- 보완 요청서는 새로 만들지 않는다. 이미 저장된 보완 요청만 조회하고 검토 상태를 바꿀 수 있다. 응답의 `analysisId`와 `observationId`로 기존 타임라인 항목과 연결할 수 있다.
+- `document`에는 만들 당시의 신고 정보, 최초·추가 관찰 기록, `aiOpinion`과 `aiSource`가 담겨 있다.
 - 담당자가 검토 상태를 저장하면 `reviewedAt`을 기록한다. 동일 상태로 재시도하면 기존 검토 시각을 유지한다.
 
 ### 문서 필드 매핑 (`/ai/document`, Backend B 확인)
@@ -273,11 +286,10 @@ AI는 의견 문장, 미확인 항목, 근거 ID, 안내 문구만 돌려준다.
 
 | document_type | AI가 돌려주는 것 | Backend B가 매핑하는 것 |
 |---|---|---|
-| SUPPLEMENT_REQUEST (보완 요청서) | change_summary(변화 요약), opinion[], recommendation(추가 확인 권고), evidence_ids[], disclaimer | 신고 정보, 최초·추가 관찰 기록 |
 | INSPECTION_REGISTER (조사대장) | opinion[](현장 확인 / 사진 관찰 / 농민 신고 구분), unconfirmed_items[], evidence_ids[], disclaimer | 신고 정보(신고 번호, 신고인, 주소, 작물, 재해 유형·발생일, 경작 면적), 농가 추정 면적, 현장 실측 면적, 체크리스트 결과, 조사자·조사일 |
 
 - 조사 결과 등록의 `itemResults[]`에는 `damageItemNo`, `inspectedQuantity`(value, unit), `evidenceIds`를 담는다. 체크리스트는 `measuredUnit`과 `damageItemNo`를 지원한다. 피해 항목이 있으면 조사 계획은 항목별 `C-03-NN`과 `MEASUREMENT`를 사용한다.
-- 보고서 스냅샷의 신고 피해물량, 후속 추정량, 현장 실측량을 각각 보존한다. 이전 단일 면적 필드는 기존 화면과 기록 조회에 사용하고 AI에는 v0.5 형식으로 보낸다.
+- 보고서 스냅샷의 신고 피해물량, 후속 추정량, 현장 실측량을 각각 보존한다. 이전 단일 면적 필드는 기존 화면과 기록 조회에 사용하고 AI에는 피해 항목 형식으로 보낸다.
 - 문서 버전 관리와 담당자 검토·수정·확정은 Backend B가 한다.
 
 조사팀 배치(Allocation)는 AI Service가 아니라 백엔드의 결정적 규칙으로 실행한다.
