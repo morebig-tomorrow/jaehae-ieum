@@ -23,9 +23,10 @@
 `build.gradle.kts` 에는 지금 다음만 있다.
 
 - `spring-boot-starter`
+- `spring-boot-docker-compose` (developmentOnly, 배포 jar에는 들어가지 않음)
 - `spring-boot-starter-test` (test)
 
-web, JPA, DB 드라이버, validation 같은 의존성은 아직 없다. 추가할 때는 팀에 먼저 공유한다. 공통 빌드 파일을 여러 사람이 동시에 고치면 충돌이 나기 쉽다.
+web, JPA, DB 드라이버, validation 같은 의존성은 아직 없다. 그래서 PostgreSQL 컨테이너는 뜨지만 앱이 아직 DB에 연결하지는 않는다. 추가할 때는 팀에 먼저 공유한다. 공통 빌드 파일을 여러 사람이 동시에 고치면 충돌이 나기 쉽다.
 
 ### 쓰지 않는 것
 
@@ -40,12 +41,36 @@ MVP에는 다음을 넣지 않는다.
 
 - JDK 21이 필요하다. Gradle toolchain이 21을 요구한다.
 - 빌드는 저장소에 포함된 Gradle Wrapper(`./gradlew`)로 한다.
+- Docker가 실행 중이어야 한다. `bootRun` 이 `docker-compose.yml` 의 컨테이너를 함께 띄우기 때문이다.
 
 ### 실행
 
 ```bash
 ./gradlew bootRun
 ```
+
+`spring-boot-docker-compose` 가 루트의 `docker-compose.yml` 을 찾아 `docker compose up` 을 실행하고, 앱이 끝나면 컨테이너를 멈춘다. 컨테이너가 이미 떠 있으면 다시 띄우지 않고 연결만 한다. 테스트(`./gradlew test`)에서는 compose를 띄우지 않는다.
+
+### 로컬 컨테이너 (docker-compose.yml)
+
+로컬 개발 전용이다. 운영·배포에 쓰지 않는다.
+
+| 서비스 | 이미지 | 호스트 포트 | 용도 |
+|---|---|---|---|
+| postgres | `postgres:17-alpine` | 5432 (`POSTGRES_PORT` 로 변경) | 업무 DB. DB·사용자 `jaehae`, 비밀번호 `jaehae-local` (로컬 전용 값) |
+
+- AI Service는 아직 없어서 compose에 넣지 않았다. AI Service나 Mock 서버가 준비되면 이 표에 추가한다.
+- 컨테이너를 직접 다룰 때:
+
+```bash
+docker compose up -d --wait
+```
+
+```bash
+docker compose down
+```
+
+DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compose down -v` 를 쓴다. 되돌릴 수 없다.
 
 ### 테스트
 
@@ -62,7 +87,8 @@ MVP에는 다음을 넣지 않는다.
 ## 3. 설정과 비밀값
 
 - API 키, AI Service URL, DB 접속 정보는 환경 변수로 넣는다. 소스와 `application.yaml` 에 실제 값을 쓰지 않는다.
-- 환경 변수 이름은 아직 정하지 않았다. 정하면 이 섹션에 표로 남긴다.
+- 앱이 읽는 환경 변수 이름은 아직 정하지 않았다. 정하면 이 섹션에 표로 남긴다. 지금 있는 것은 compose의 포트 변수(`POSTGRES_PORT`)뿐이다.
+- `docker-compose.yml` 의 DB 비밀번호는 로컬 개발 전용 값이다. 배포 환경에 그대로 쓰지 않는다.
 - AI 실제 호출과 Mock 응답은 설정으로 전환하고, 어느 쪽 결과인지 응답과 화면에서 구분할 수 있게 한다.
 
 ## 4. 기술 규약

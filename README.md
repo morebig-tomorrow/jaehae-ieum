@@ -105,6 +105,8 @@ src/main/java/com/example/jaehaeieum/
 
 ## 실행
 
+JDK 21과 실행 중인 Docker가 필요하다. `bootRun` 이 PostgreSQL 컨테이너를 함께 띄운다. 자세한 내용은 [TECH.md](TECH.md)를 본다.
+
 ```bash
 ./gradlew bootRun
 ```
