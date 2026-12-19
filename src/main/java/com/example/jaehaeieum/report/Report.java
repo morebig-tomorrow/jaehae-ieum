@@ -45,6 +45,11 @@ public class Report {
     @Column(length = 300)
     private String location;
 
+    /** 농지 좌표(WGS84). 조사팀 동선 계산에만 쓰고 AI와 화면 응답에는 보내지 않는다. 모르면 둘 다 null이다. */
+    private Double latitude;
+
+    private Double longitude;
+
     /** 권역(읍면). 조사팀 배치의 권역 제약에 쓴다. */
     @Column(length = 100)
     private String region;
@@ -101,12 +106,35 @@ public class Report {
     public void updateDraft(String location, String region, String cropType, BigDecimal cultivationAreaM2,
             BigDecimal initialDamageAreaM2, String supplementUnavailableReason) {
         requireDraft();
-        if (location != null) this.location = location;
+        if (location != null) {
+            // 주소가 바뀌면 이전 주소의 좌표는 쓸 수 없다. 새 좌표가 있으면 이어서 updateCoordinates로 넣는다.
+            if (!location.equals(this.location)) {
+                latitude = null;
+                longitude = null;
+            }
+            this.location = location;
+        }
         if (region != null) this.region = region;
         if (cropType != null) this.cropType = cropType;
         if (cultivationAreaM2 != null) this.cultivationAreaM2 = cultivationAreaM2;
         if (initialDamageAreaM2 != null) this.initialDamageAreaM2 = initialDamageAreaM2;
         if (supplementUnavailableReason != null) this.supplementUnavailableReason = supplementUnavailableReason;
+    }
+
+    public void updateCoordinates(Double latitude, Double longitude) {
+        requireDraft();
+        if (latitude == null && longitude == null) return;
+        ReportRules.validateCoordinates(latitude, longitude);
+        this.latitude = latitude;
+        this.longitude = longitude;
+    }
+
+    /** 좌표가 생기기 전에 넣은 시연용 가상 신고에만 쓴다. 이미 있는 좌표는 바꾸지 않는다. */
+    void fillVirtualCoordinates(double latitude, double longitude) {
+        if (this.latitude == null) {
+            this.latitude = latitude;
+            this.longitude = longitude;
+        }
     }
 
     public void replaceDamageItems(List<DamageItem> items) {
@@ -169,6 +197,14 @@ public class Report {
 
     public String getLocation() {
         return location;
+    }
+
+    public Double getLatitude() {
+        return latitude;
+    }
+
+    public Double getLongitude() {
+        return longitude;
     }
 
     public String getRegion() {

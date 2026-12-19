@@ -11,6 +11,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
+import org.hibernate.annotations.ColumnDefault;
+
 import com.example.jaehaeieum.observation.ObservationRecordedEvent;
 
 @Entity
@@ -40,6 +42,11 @@ class Assignment {
     @Column(nullable = false)
     private int visitOrder;
 
+    /** 직전 방문지에서 오는 시간. 그날 첫 방문이면 0. 이 값이 생기기 전의 배정도 0으로 남는다. */
+    @Column(nullable = false)
+    @ColumnDefault("0")
+    private int travelMinutes;
+
     private Long changeObservationId;
 
     @Column(nullable = false)
@@ -55,6 +62,7 @@ class Assignment {
         region = visit.candidate().region();
         estimatedMinutes = visit.candidate().estimatedMinutes();
         visitOrder = visit.visitOrder();
+        travelMinutes = visit.travelMinutes();
     }
 
     String region() {
@@ -62,7 +70,7 @@ class Assignment {
     }
 
     Summary summary() {
-        return new Summary(reportId, teamId, estimatedMinutes, visitOrder, changeObservationId, afterDeadline);
+        return new Summary(reportId, teamId, estimatedMinutes, travelMinutes, visitOrder, changeObservationId, afterDeadline);
     }
 
     void markChange(ObservationRecordedEvent event) {
@@ -72,7 +80,7 @@ class Assignment {
         afterDeadline |= event.afterDeadline();
     }
 
-    record Summary(Long reportId, Long teamId, int estimatedMinutes, int visitOrder,
+    record Summary(Long reportId, Long teamId, int estimatedMinutes, int travelMinutes, int visitOrder,
             Long changeObservationId, boolean afterDeadline) {
     }
 }

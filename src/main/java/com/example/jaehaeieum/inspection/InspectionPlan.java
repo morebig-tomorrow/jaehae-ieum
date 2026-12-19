@@ -12,7 +12,9 @@ public class InspectionPlan {
     Long version;
 
     long throughObservationId;
-    int estimatedMinutes;
+    /** 복잡도별 기본 시간. 면적 추가 시간은 읽을 때 더한다. */
+    @Column(name = "estimated_minutes")
+    int baseMinutes;
     Integer adjustedMinutes;
 
     @Column(columnDefinition = "text", nullable = false)

@@ -10,6 +10,8 @@ public record VirtualReport(
         Long disasterEventId,
         String farmerId,
         String location,
+        double latitude,
+        double longitude,
         String region,
         String cropType,
         BigDecimal cultivationAreaM2,

@@ -17,6 +17,19 @@ jaehae:
     timeout: 100s
   storage:
     local-dir: ${JAEHAE_STORAGE_DIR:./data/uploads}
+  inspection:
+    # 예상 조사 시간에 더하는 총면적별 추가 시간. 작은 면적부터 적는다. 기본 시간(30·60·90분)은 복잡도로 정한다.
+    area-tiers:
+      - below-m2: 3000
+        extra-minutes: 0
+      - below-m2: 10000
+        extra-minutes: 15
+    max-area-extra-minutes: 30
+  allocation:
+    # 농가 사이 이동 시간 = 직선거리 / 평균 속도. 실제 도로 시간이 아닌 가정값이다.
+    average-speed-kmh: 30
+    # 좌표를 모르는 농가가 끼면 쓰는 이동 시간
+    unknown-travel-minutes: 15
   demo:
     # 시연 데이터(가상 재해 사건)를 비어 있는 DB에 넣는다.
     seed-data: true

@@ -50,7 +50,7 @@ class InspectionWorkflowTest {
         mvc.perform(post(path + "/submit").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"supplementUnavailableReason\":\"가상 사례\"}")).andExpect(status().isOk());
         mvc.perform(get(path + "/inspection-plan")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.estimatedMinutes").value(60));
+                .andExpect(jsonPath("$.estimatedMinutes").value(75));
         reports.changeStatus(id, ReportStatus.ASSIGNED);
         inspections.start(id);
         for (int attempt = 0; attempt < 2; attempt++) {

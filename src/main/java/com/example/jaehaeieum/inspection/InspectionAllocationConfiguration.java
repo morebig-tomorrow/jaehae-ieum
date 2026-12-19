@@ -10,6 +10,6 @@ class InspectionAllocationConfiguration {
 
     @Bean
     AllocationPlanLookup inspectionAllocationPlanLookup(InspectionPlanService plans) {
-        return plans::findEstimatedMinutes;
+        return plans::estimatedMinutes;
     }
 }

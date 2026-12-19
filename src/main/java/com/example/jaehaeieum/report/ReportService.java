@@ -63,6 +63,7 @@ public class ReportService {
         Report report = new Report(request.disasterEventId(), request.farmerId(), idempotencyKey, clock.now());
         report.updateDraft(request.location(), request.region(), request.cropType(), request.cultivationAreaM2(),
                 request.initialDamageAreaM2(), null);
+        report.updateCoordinates(request.latitude(), request.longitude());
         if (request.damageItems() != null) report.replaceDamageItems(request.damageItems());
         report = repository.save(report);
         Observation initial = observationService.createInitial(report.getId(), request.observedAt(), request.description(),
@@ -101,6 +102,7 @@ public class ReportService {
         ReportRules.validateAreas(areas.cultivation(), areas.damage());
         report.updateDraft(request.location(), request.region(), request.cropType(), request.cultivationAreaM2(),
                 request.initialDamageAreaM2(), request.supplementUnavailableReason());
+        report.updateCoordinates(request.latitude(), request.longitude());
         if (request.damageItems() != null) report.replaceDamageItems(request.damageItems());
         Observation initial = observationService.getInitial(id);
         if (request.observedAt() != null && request.observedAt().isAfter(clock.now())) {
@@ -193,18 +195,22 @@ public class ReportService {
     /**
      * 시연용 가상 신고를 확정 상태로 넣는다. 사진이 없으므로 보완 불가 사유를 남긴다.
      * 업무 번호는 2번부터 비어 있는 번호를 써서 시연 농민의 첫 신고가 JEJU-2026-0001을 받게 둔다.
-     * 확정 이벤트를 내지 않으므로 AI 조사 계획을 만들지 않고, 배치는 기본 예상 시간으로 계산된다.
+     * 확정 이벤트를 내지 않으므로 AI 조사 계획을 만들지 않고, 배치는 기본 예상 시간에 면적별 추가 시간을 더해 계산된다.
      * 같은 Idempotency-Key로 다시 부르면 처음 만든 신고를 돌려준다.
      */
     @Transactional
     public Report seedVirtual(VirtualReport seed) {
         var existing = repository.findByIdempotencyKey(seed.idempotencyKey());
-        if (existing.isPresent()) return existing.get();
+        if (existing.isPresent()) {
+            existing.get().fillVirtualCoordinates(seed.latitude(), seed.longitude());
+            return existing.get();
+        }
         disasterEventService.get(seed.disasterEventId());
         ReportRules.validateAreas(seed.cultivationAreaM2(), seed.initialDamageAreaM2());
         Report report = new Report(seed.disasterEventId(), seed.farmerId(), seed.idempotencyKey(), seed.reportedAt());
         report.updateDraft(seed.location(), seed.region(), seed.cropType(), seed.cultivationAreaM2(),
                 seed.initialDamageAreaM2(), VirtualReport.REASON);
+        report.updateCoordinates(seed.latitude(), seed.longitude());
         report = repository.save(report);
         Observation initial = observationService.createInitial(report.getId(), seed.reportedAt(), seed.description(),
                 seed.symptoms());
