@@ -68,6 +68,7 @@ public class InspectionService {
     }
 
     private final InspectionRepository inspections;
+    private final FruitCountRepository fruitCounts;
     private final ReportService reports;
     private final EvidenceService evidence;
     private final DemoClock clock;
@@ -75,9 +76,11 @@ public class InspectionService {
     private final TimelineService timelines;
     private final TransactionTemplate writes;
 
-    public InspectionService(InspectionRepository inspections, ReportService reports, EvidenceService evidence,
-            DemoClock clock, ObjectMapper mapper, TimelineService timelines, PlatformTransactionManager transactions) {
+    public InspectionService(InspectionRepository inspections, FruitCountRepository fruitCounts,
+            ReportService reports, EvidenceService evidence, DemoClock clock, ObjectMapper mapper,
+            TimelineService timelines, PlatformTransactionManager transactions) {
         this.inspections = inspections;
+        this.fruitCounts = fruitCounts;
         this.reports = reports;
         this.evidence = evidence;
         this.clock = clock;
@@ -129,6 +132,9 @@ public class InspectionService {
                     || inspections.existsByEvidenceIdsContaining(evidenceId)) {
                 throw ApiException.badRequest("INVALID_INSPECTION_EVIDENCE", "이 조사에 연결할 수 없는 현장 사진입니다.");
             }
+        }
+        if (!evidenceIds.isEmpty() && fruitCounts.usedByOtherReport(evidenceIds, reportId)) {
+            throw ApiException.badRequest("INVALID_INSPECTION_EVIDENCE", "이 조사에 연결할 수 없는 현장 사진입니다.");
         }
         Map<Integer, DamageItem> damageItems = report.getDamageItems().stream()
                 .collect(Collectors.toMap(DamageItem::itemNo, Function.identity()));

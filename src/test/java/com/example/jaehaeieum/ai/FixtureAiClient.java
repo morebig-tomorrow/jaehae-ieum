@@ -38,6 +38,7 @@ public class FixtureAiClient extends AiClient {
             case TEMPORAL -> throw new AssertionError("시점 비교는 더 이상 AI를 부르지 않는다");
             case PLAN -> plan(request);
             case DOCUMENT -> document(request);
+            case FRUIT_COUNT -> throw new AssertionError("과실 카운트는 FruitCountTest에서 확인한다");
         };
     }
 
