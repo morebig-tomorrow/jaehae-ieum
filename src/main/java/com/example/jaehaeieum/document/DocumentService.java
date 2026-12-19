@@ -10,6 +10,7 @@ import com.example.jaehaeieum.ai.*;
 import com.example.jaehaeieum.disaster.DisasterEventService;
 import com.example.jaehaeieum.global.ApiException;
 import com.example.jaehaeieum.global.clock.DemoClock;
+import com.example.jaehaeieum.inspection.FruitCountService;
 import com.example.jaehaeieum.inspection.InspectionCaseInput;
 import com.example.jaehaeieum.inspection.InspectionService;
 import com.example.jaehaeieum.observation.TimelineService;
@@ -24,12 +25,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class DocumentService {
     private final DocumentRepository documents;
     private final InspectionService inspections;
+    private final FruitCountService fruitCounts;
     private final ReportService reports;
     private final TimelineService timelines;
     private final DisasterEventService disasters;
@@ -39,11 +42,12 @@ public class DocumentService {
     private final ObjectMapper mapper;
     private final TransactionTemplate writes;
 
-    public DocumentService(DocumentRepository documents, InspectionService inspections, ReportService reports,
-            TimelineService timelines, DisasterEventService disasters, DemoClock clock, InspectionCaseInput inputs,
-            AiClient ai, ObjectMapper mapper, PlatformTransactionManager transactions) {
+    public DocumentService(DocumentRepository documents, InspectionService inspections, FruitCountService fruitCounts,
+            ReportService reports, TimelineService timelines, DisasterEventService disasters, DemoClock clock,
+            InspectionCaseInput inputs, AiClient ai, ObjectMapper mapper, PlatformTransactionManager transactions) {
         this.documents = documents;
         this.inspections = inspections;
+        this.fruitCounts = fruitCounts;
         this.reports = reports;
         this.timelines = timelines;
         this.disasters = disasters;
@@ -90,6 +94,19 @@ public class DocumentService {
                     .set("itemEstimates", mapper.valueToTree(inputs.estimates(observation, timeline.report())));
             observation.evidences().forEach(photo -> evidenceIds.add(photo.id()));
         });
+        // 조사대장에는 조사자가 확정한 개수만 싣는다. AI 제안값은 과실 카운트 기록에만 남긴다.
+        var confirmedCounts = fruitCounts.findConfirmed(reportId);
+        var countRows = content.putArray("fruitCounts");
+        for (var count : confirmedCounts) {
+            countRows.addObject().put("id", count.id()).put("zoneNo", count.zoneNo()).put("treeNo", count.treeNo())
+                    .put("damageItemNo", count.damageItemNo())
+                    .put("fallenCount", count.confirmed().fallenCount())
+                    .put("attachedCount", count.confirmed().attachedCount())
+                    .put("fallenRate", count.confirmed().fallenRate())
+                    .put("method", countMethod(count))
+                    .set("evidenceIds", mapper.valueToTree(count.evidenceIds()));
+            evidenceIds.addAll(count.evidenceIds());
+        }
         content.set("evidenceIds", mapper.valueToTree(evidenceIds.stream().sorted().toList()));
         content.put("disclaimer", "담당자 검토용 초안입니다.");
         content.putArray("opinion");
@@ -103,7 +120,7 @@ public class DocumentService {
         try {
             var request = inputs.create(timeline, disaster);
             request.put("document_type", "INSPECTION_REGISTER");
-            request.set("inspection", inspectionInput(inspection, timeline.report()));
+            request.set("inspection", inspectionInput(inspection, confirmedCounts, timeline.report()));
             var call = ai.call(AiAgent.DOCUMENT, request);
             var result = call.result();
             Set<String> allowed = new HashSet<>();
@@ -164,7 +181,8 @@ public class DocumentService {
         return response(current);
     }
 
-    private ObjectNode inspectionInput(InspectionService.Response inspection, ReportResponse report) {
+    private ObjectNode inspectionInput(InspectionService.Response inspection, List<FruitCountService.Response> counts,
+            ReportResponse report) {
         ObjectNode payload = mapper.createObjectNode();
         payload.put("inspection_id", inspection.id().toString());
         payload.put("inspected_at", inspection.inspectedAt().toString());
@@ -193,7 +211,27 @@ public class DocumentService {
             var ids = item.evidenceIds() == null ? List.<Long>of() : item.evidenceIds();
             entry.set("evidence_ids", mapper.valueToTree(ids.stream().map(Object::toString).toList()));
         }
+        for (var count : counts) {
+            String tree = "%d구역 대표 %d주 ".formatted(count.zoneNo(), count.treeNo());
+            countResult(checklist, count, "FALLEN", tree + "낙과 수", count.confirmed().fallenCount(),
+                    List.of(count.groundEvidenceId()));
+            countResult(checklist, count, "ATTACHED", tree + "착과 수", count.confirmed().attachedCount(),
+                    List.of(count.frontEvidenceId(), count.backEvidenceId()));
+        }
         return payload;
+    }
+
+    private void countResult(ArrayNode checklist, FruitCountService.Response count, String kind, String label, int value,
+            List<Long> evidenceIds) {
+        checklist.addObject().put("item_id", "FC-" + count.id() + "-" + kind).put("label", label)
+                .put("value", InspectionService.Value.CONFIRMED.name())
+                .put("measured_value", value).put("measured_unit", "개")
+                .put("damage_item_no", count.damageItemNo()).put("memo", countMethod(count))
+                .set("evidence_ids", mapper.valueToTree(evidenceIds.stream().map(Object::toString).toList()));
+    }
+
+    private static String countMethod(FruitCountService.Response count) {
+        return "CONFIRM_MEASUREMENT".equals(count.nextAction()) ? "조사자 확인 (사진 카운트 보조)" : "조사자 직접 입력";
     }
 
     private boolean checkEvidence(JsonNode result, Set<String> allowed) {

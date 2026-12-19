@@ -79,6 +79,7 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 | Team | id, availableMinutes, permittedRegions | B |
 | Assignment | id, teamId, reportId, estimatedMinutes, visitOrder, status | B |
 | Inspection | id, reportId, checklistResults, itemResults(항목별 실측량), inspectedDamageAreaM2(기존 면적), evidenceIds, notes | B |
+| FruitCount | id, reportId, damageItemNo(nullable), zoneNo, treeNo, growthStage, 앞·뒤·바닥 사진 ID, status, nextAction, suggestion(AI 제안값 원문), source, errorMessage, confirmedFallenCount·confirmedAttachedCount·confirmedAt(조사자 확정값, 확정 전 null), createdAt | B |
 | Document | id, inspectionId, reportId, version, content, createdAt | B |
 
 ### 관계
@@ -88,7 +89,7 @@ DisasterEvent 1 ── N Report
 Report        1 ── N Observation
 Report        1 ── N MonitoringCheckpoint
 Observation   1 ── N Evidence
-Report        1 ── N SupplementRequest / Assignment / Inspection
+Report        1 ── N SupplementRequest / Assignment / Inspection / FruitCount
 Inspection    1 ── N Document
 ```
 
@@ -153,6 +154,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 1. `GET /reports/{id}/inspection-plan`: `/ai/plan` 이 만든 최신 계획과 체크리스트를 조회한다.
 2. `POST /allocations` 로 배치안을 만들고, 관리자가 `POST /allocations/{id}/confirm` 으로 승인한다.
 3. `POST /reports/{id}/inspections/start`: 배정된 사건의 조사를 시작한다. `POST /reports/{id}/inspections`로 체크 결과, 측정 면적, 현장 사진을 등록한다.
+   - 조사 중에 표본 나무의 낙과·착과 수를 사진으로 세려면 `POST /reports/{id}/fruit-counts` 로 제안값을 받고 `PATCH /reports/{id}/fruit-counts/{countId}` 로 조사자 확정값을 저장한다. 아래 과실 카운트 섹션을 따른다.
 4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정하고 `POST /reports/{id}/documents/{documentId}/confirm`으로 최신 버전을 확인한다.
 
 신고 확정 이벤트로 초기 계획을 만든다. AI 호출 실패 시 공통 점검 항목 4개와 MEDIUM 가정값(60분)을 저장하고 실패 사유를 표시한다. 계획 생성에 반영한 마지막 관찰과 현재 기록을 비교해 추가 자료가 있으면 변경 필요를 보여준다. 조사 이후 제출된 자료는 계획을 갱신한 뒤에도 재검토 필요로 유지된다.
@@ -194,6 +196,9 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /allocations/{id}/confirm | 배치 승인 및 Report 상태 전이. 재호출 시 승인 결과 반환 | B | 구현 |
 | POST | /reports/{id}/inspections/start | 조사 시작. 배정 후 호출하며 응답은 204. 조사 진행 중 재호출도 204 | B | 구현 |
 | POST | /reports/{id}/inspections | 현장조사 결과 등록. `Idempotency-Key` 지원 | B | 구현 |
+| POST | /reports/{id}/fruit-counts | 표본 나무 사진 세 장으로 낙과·착과 수 제안 요청. 조사 진행 중에만 가능 | B | 구현 (AI 쪽은 구현 전) |
+| GET | /reports/{id}/fruit-counts | 사건의 과실 카운트 제안값과 확정값 조회 | B | 구현 |
+| PATCH | /reports/{id}/fruit-counts/{countId} | 조사자 확정값(`fallenCount`, `attachedCount`) 저장. 조사 결과 등록 전까지 수정 가능 | B | 구현 |
 | POST | /reports/{id}/documents | 조사대장 초안 생성. `Idempotency-Key` 지원 | B | 구현 |
 | GET | /reports/{id}/documents | 조사대장 버전 조회. 최신 버전부터 반환 | B | 구현 |
 | POST | /reports/{id}/documents/{documentId}/confirm | 최신 버전 확인, Report를 CONFIRMED로 전이. 확인된 문서를 200으로 반환하며 재호출 시 확인 시각을 유지. 이전 버전은 409 | B | 구현 |
@@ -228,15 +233,41 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 - 승인 시 같은 트랜잭션에서 가용 시간과 권역을 다시 확인하고 각 사건을 `ASSIGNED`로 전이한다. 제안 후 새 관찰 또는 예상 시간 변경이 감지된 배치안은 `ALLOCATION_REPLAN_REQUIRED` 오류로 돌려준다.
 - 새 관찰 이벤트는 기존 확정 배정을 보존하면서 `changeObservationId`와 기한 후 자료 표시를 기록한다. 데모 데이터 설정이 켜지고 팀 테이블이 비어 있으면 가상 팀 여섯 개를 등록한다.
 
+### 과실 카운트
+
+대표 나무 한 그루마다 앞면, 뒷면, 나무 아래 바닥 사진을 `POST /evidences` (`source=INSPECTOR`)로 올린 뒤 아래 요청을 보낸다.
+
+```json
+{
+  "zoneNo": 3, "treeNo": 3, "damageItemNo": 1, "growthStage": "수확기",
+  "frontEvidenceId": 11, "backEvidenceId": 12, "groundEvidenceId": 13
+}
+```
+
+- 응답의 `suggestion` 은 AI 결과 원문(`fallen_count`, `attached_count`, `fallen_rate`, `counter`, `photos[]`, `notes[]`)이고 `confirmed` 는 조사자 확정값(`fallenCount`, `attachedCount`, `fallenRate`, `confirmedAt`)이다. 확정 전에는 `confirmed` 가 null이다. 확정해도 제안값은 바뀌지 않는다.
+- `nextAction` 이 `CONFIRM_MEASUREMENT` 이면 조사자가 값을 확인·수정해 확정한다. `RETAKE_PHOTOS` 이면 개수는 null이고, 잘 나온 사진의 ID는 그대로 두고 다시 찍은 사진의 ID만 바꿔 세 장을 모두 다시 보낸다. AI가 실패하면 `status=FAILED`, `MANUAL_INPUT` 이다. 어느 경우든 조사자가 직접 센 값을 확정할 수 있어 현장조사를 막지 않는다.
+- 같은 나무를 같은 사진으로 다시 요청하면 저장된 기록을 돌려준다. 실패했고 아직 확정하지 않은 기록만 AI를 다시 부른다.
+- 낙과율은 확정한 개수로 백엔드가 계산한다(소수 첫째 자리 반올림). 과실이 하나도 없으면 null이다. 5주 평균, 피해율, 환산면적은 계산하지 않는다.
+- 조사대장의 `fruitCounts` 와 `/ai/document` 의 `checklist_results` 에는 확정값만 싣는다. 같은 나무를 여러 번 확정했으면 마지막에 만든 기록만 쓴다. 웹이 조사 결과의 `checklistResults` 에 같은 개수를 다시 넣을 필요는 없다.
+
+| 잘못된 요청 | 응답 |
+|---|---|
+| 조사가 진행 중이 아님 | 409 `INSPECTION_NOT_IN_PROGRESS` |
+| 같은 사진을 두 번 씀 | 400 `DUPLICATE_EVIDENCE` |
+| 농민 사진이거나 다른 나무·다른 사건에 쓴 사진 | 400 `INVALID_INSPECTION_EVIDENCE` |
+| 신고서에 없는 피해 항목 | 400 `INVALID_DAMAGE_ITEM` |
+| 없는 사진이나 이 사건에 없는 카운트 | 404 `NOT_FOUND` |
+
 ## 7. AI Service 계약
 
-필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.9)가 기준이다. Review는 Backend A, 조사 계획과 조사대장은 Backend B가 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
+필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.9, 과실 카운트는 v0.10 초안)가 기준이다. Review는 Backend A, 조사 계획과 조사대장은 Backend B가 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
 
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
 | POST /ai/review | 신고서 AI 검토, 재검토 / P0 | `report`, `observation`(최초 관찰, 현재 사진 전부), `required_subjects` | photos[](사진별 status SUITABLE / RETAKE, issues[], message, findings[], reused), observed_damage[], consistency, satisfied_evidence[], missing_evidence[], guidance[], farmer_message, review_items[] | RETAKE_PHOTOS / REQUEST_MORE_EVIDENCE / READY_TO_SUBMIT |
 | POST /ai/plan | 최초 신고 확정 / P0 | `report`, `observations[]`(최초 관찰만), `review_result`, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes, priority_reasons[] | READY_FOR_ALLOCATION |
 | POST /ai/document | 현장조사 완료 / P0 | `document_type=INSPECTION_REGISTER`, `report`, `observations[]`(최초 관찰만), `inspection` | 의견 문장, 미확인 항목, 근거 ID만. 아래 문서 필드 매핑 섹션 참고 | AWAIT_OFFICER_REVIEW |
+| POST /ai/fruit-count | 현장조사 표본 나무 촬영 / P1, AI 쪽 구현 전 | `count_id`, `report_id`, `damage_item_no`, `sample`(zone_no, tree_no), `facility_name`, `growth_stage`, `photos[]`(앞·뒤·바닥 세 장) | photos[](사진별 status, 개수, occlusion), fallen_count, attached_count, fallen_rate, counter(engine, version), notes[] | CONFIRM_MEASUREMENT / RETAKE_PHOTOS |
 
 - `guidance[].target` 은 `missing_evidence[].type` 과 같은 촬영 대상 코드이며, 피해 항목 번호도 함께 비교한다. 다시 찍을 사진만 있는 대상은 `missing_evidence` 에 없다.
 - 중복 방지 키는 `REVIEW:v09` 로 시작한다. v0.8 이하 결과는 이력에만 남기고 재사용하지 않는다. 조사 계획에는 `photos[]` 가 있고 대체된 사진을 쓰지 않은 검토 결과만 보낸다.
@@ -290,6 +321,7 @@ AI는 의견 문장, 미확인 항목, 근거 ID, 안내 문구만 돌려준다.
 
 - 조사 결과 등록의 `itemResults[]`에는 `damageItemNo`, `inspectedQuantity`(value, unit), `evidenceIds`를 담는다. 체크리스트는 `measuredUnit`과 `damageItemNo`를 지원한다. 피해 항목이 있으면 조사 계획은 항목별 `C-03-NN`과 `MEASUREMENT`를 사용한다.
 - 보고서 스냅샷의 신고 피해물량, 후속 추정량, 현장 실측량을 각각 보존한다. 이전 단일 면적 필드는 기존 화면과 기록 조회에 사용하고 AI에는 피해 항목 형식으로 보낸다.
+- 과실 카운트 확정값은 나무마다 낙과 수(바닥 사진)와 착과 수(앞·뒤 사진) 두 항목으로 `checklist_results` 에 덧붙인다. `item_id` 는 `FC-{id}-FALLEN`, `FC-{id}-ATTACHED`, 단위는 `개` 다. `memo` 에 사진 카운트 보조인지 직접 입력인지 적는다.
 - 문서 버전 관리와 담당자 검토·수정·확정은 Backend B가 한다.
 
 조사팀 배치(Allocation)는 AI Service가 아니라 백엔드의 결정적 규칙으로 실행한다.

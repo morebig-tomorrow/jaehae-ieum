@@ -8,7 +8,8 @@ public enum AiAgent {
     // 기존 분석 이력을 읽기 위한 유형이다.
     TEMPORAL(null),
     PLAN("/ai/plan"),
-    DOCUMENT("/ai/document");
+    DOCUMENT("/ai/document"),
+    FRUIT_COUNT("/ai/fruit-count");
 
     private final String path;
 
