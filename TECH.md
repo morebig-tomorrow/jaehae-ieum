@@ -60,7 +60,7 @@ MVP에는 다음을 넣지 않는다.
 |---|---|---|---|
 | postgres | `postgres:17-alpine` | 5432 (`POSTGRES_PORT` 로 변경) | 업무 DB. DB·사용자 `jaehae`, 비밀번호 `jaehae-local` (로컬 전용 값) |
 
-- AI Service는 아직 없어서 compose에 넣지 않았다. AI Service나 Mock 서버가 준비되면 이 표에 추가한다.
+- 로컬 compose는 PostgreSQL만 띄운다. AI Service는 별도로 실행한다.
 - 컨테이너를 직접 다룰 때:
 
 ```bash
@@ -79,7 +79,7 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 ./gradlew test
 ```
 
-통합 테스트는 Testcontainers로 PostgreSQL을 띄우므로 Docker가 실행 중이어야 한다. AI는 Mock 모드로 돌고, AI 실패 경로는 닿지 않는 주소로 실제 호출해 확인한다.
+통합 테스트는 Testcontainers로 PostgreSQL을 띄우므로 Docker가 실행 중이어야 한다. 고정 AI 응답은 테스트 코드에서만 사용한다. HTTP 계약과 AI 서비스 연결 실패는 별도 통합 테스트에서 확인한다.
 
 ### 빌드
 
@@ -94,7 +94,6 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 
 | 설정 키 | 환경 변수 | 기본값 | 용도 |
 |---|---|---|---|
-| `jaehae.ai.mode` | `JAEHAE_AI_MODE` | `mock` | `mock` 이면 고정 응답, `http` 면 AI Service 호출 |
 | `jaehae.ai.base-url` | `JAEHAE_AI_BASE_URL` | `http://localhost:8000` | AI Service 주소 |
 | `jaehae.ai.timeout` | - | `100s` | AI 호출 하나의 최대 대기 시간. AI 쪽 Agent 제한(90초)보다 길게 둔다 |
 | `jaehae.storage.local-dir` | `JAEHAE_STORAGE_DIR` | `./data/uploads` | 사진 저장 위치. 저장소에 넣지 않는다(`.gitignore`) |
@@ -105,7 +104,7 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 - DB 접속은 로컬에서는 compose가, 배포에서는 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` 로 넣는다.
 - compose의 포트 변수는 `POSTGRES_PORT` 다.
 - `docker-compose.yml` 의 DB 비밀번호는 로컬 개발 전용 값이다. 배포 환경에 그대로 쓰지 않는다.
-- AI 실제 호출과 Mock 응답은 설정으로 전환하고, 어느 쪽 결과인지 응답과 화면에서 구분할 수 있게 한다.
+- AI Client는 설정된 AI Service 주소로 HTTP 요청을 보낸다.
 
 ## 4. 기술 규약
 
@@ -140,7 +139,6 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 - 같은 분석의 중복 실행을 막는다. 이전 증거로 만든 결과를 최신 증거의 결과처럼 보여주지 않는다. A 구현은 입력(관찰, 비교 대상, 사진 ID 목록)으로 만든 `dedupKey` 에 유니크 제약을 걸고, 실패한 분석은 키를 비워 재시도를 허용한다.
 - AI 호출은 트랜잭션 밖에서 한다. 분석 기록(PROCESSING)을 먼저 저장하고, 호출이 끝나면 COMPLETED나 FAILED로 바꾼다.
 - AI 입력에서 이름, 주민등록번호 같은 불필요한 개인정보를 뺀다.
-- 백엔드와 AI 엔지니어는 같은 Mock 응답으로 병렬 개발한다.
 
 ## 5. 문서와 다이어그램
 
