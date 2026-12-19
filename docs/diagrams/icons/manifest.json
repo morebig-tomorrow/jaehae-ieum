@@ -1,0 +1,80 @@
+{
+  "spring": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/spring.svg",
+    "file": "spring.svg",
+    "bytes": 741
+  },
+  "postgresql": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/postgresql.svg",
+    "file": "postgresql.svg",
+    "bytes": 3944
+  },
+  "fastapi": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/fastapi.svg",
+    "file": "fastapi.svg",
+    "bytes": 280
+  },
+  "farmer": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/smartphone.svg",
+    "file": "farmer.svg",
+    "bytes": 372
+  },
+  "admin": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/layout-dashboard.svg",
+    "file": "admin.svg",
+    "bytes": 500
+  },
+  "inspector": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/clipboard-check.svg",
+    "file": "inspector.svg",
+    "bytes": 466
+  },
+  "reportmod": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/file-clock.svg",
+    "file": "reportmod.svg",
+    "bytes": 515
+  },
+  "adminmod": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/calendar-check.svg",
+    "file": "adminmod.svg",
+    "bytes": 440
+  },
+  "inspmod": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/file-check.svg",
+    "file": "inspmod.svg",
+    "bytes": 480
+  },
+  "aiclient": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/plug.svg",
+    "file": "aiclient.svg",
+    "bytes": 435
+  },
+  "llm": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/sparkles.svg",
+    "file": "llm.svg",
+    "bytes": 643
+  },
+  "storage": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/hard-drive.svg",
+    "file": "storage.svg",
+    "bytes": 537
+  },
+  "clients": {
+    "source": "lucide",
+    "url": "https://cdn.jsdelivr.net/npm/lucide-static/icons/monitor-smartphone.svg",
+    "file": "clients.svg",
+    "bytes": 463
+  }
+}
