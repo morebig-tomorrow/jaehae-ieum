@@ -13,6 +13,8 @@ import com.example.jaehaeieum.global.clock.DemoClock;
 import com.example.jaehaeieum.inspection.InspectionCaseInput;
 import com.example.jaehaeieum.inspection.InspectionService;
 import com.example.jaehaeieum.observation.TimelineService;
+import com.example.jaehaeieum.report.DamageQuantity;
+import com.example.jaehaeieum.report.dto.ReportResponse;
 import com.example.jaehaeieum.report.ReportService;
 import com.example.jaehaeieum.report.ReportStatus;
 import org.springframework.stereotype.Service;
@@ -84,7 +86,8 @@ public class DocumentService {
             var observation = entry.observation();
             estimates.addObject().put("observationId", observation.id())
                     .put("observedAt", observation.observedAt().toString())
-                    .put("estimatedDamageAreaM2", observation.estimatedDamageAreaM2());
+                    .put("estimatedDamageAreaM2", observation.estimatedDamageAreaM2())
+                    .set("itemEstimates", mapper.valueToTree(inputs.estimates(observation, timeline.report())));
             observation.evidences().forEach(photo -> evidenceIds.add(photo.id()));
         });
         content.set("evidenceIds", mapper.valueToTree(evidenceIds.stream().sorted().toList()));
@@ -94,13 +97,13 @@ public class DocumentService {
         for (var item : inspection.checklistResults()) {
             if (item.value() == null || item.value() == InspectionService.Value.UNABLE_TO_CONFIRM) {
                 unconfirmedItems.addObject().put("item_id", item.itemId()).put("label", item.label())
-                        .put("reason", item.memo());
+                        .put("reason", item.memo()).put("damage_item_no", item.damageItemNo());
             }
         }
         try {
             var request = inputs.create(timeline, disaster);
             request.put("document_type", "INSPECTION_REGISTER");
-            request.set("inspection", inspectionInput(inspection));
+            request.set("inspection", inspectionInput(inspection, timeline.report()));
             var call = ai.call(AiAgent.DOCUMENT, request);
             var result = call.result();
             Set<String> allowed = new HashSet<>();
@@ -161,11 +164,21 @@ public class DocumentService {
         return response(current);
     }
 
-    private ObjectNode inspectionInput(InspectionService.Response inspection) {
+    private ObjectNode inspectionInput(InspectionService.Response inspection, ReportResponse report) {
         ObjectNode payload = mapper.createObjectNode();
         payload.put("inspection_id", inspection.id().toString());
         payload.put("inspected_at", inspection.inspectedAt().toString());
-        payload.put("inspected_damage_area_m2", inspection.inspectedDamageAreaM2());
+        var itemResults = payload.putArray("item_results");
+        for (var result : inspection.itemResults()) {
+            var row = itemResults.addObject().put("damage_item_no", result.damageItemNo());
+            row.set("inspected_quantity", inputs.quantity(result.inspectedQuantity()));
+            row.set("evidence_ids", mapper.valueToTree(result.evidenceIds().stream().map(Object::toString).toList()));
+        }
+        if (inspection.itemResults().isEmpty() && inspection.inspectedDamageAreaM2() != null && report.damageItems().size() == 1) {
+            var row = itemResults.addObject().put("damage_item_no", report.damageItems().getFirst().itemNo());
+            row.set("inspected_quantity", inputs.quantity(DamageQuantity.squareMetres(inspection.inspectedDamageAreaM2())));
+            row.set("evidence_ids", mapper.valueToTree(inspection.evidenceIds().stream().map(Object::toString).toList()));
+        }
         payload.put("damage_scope_note", inspection.damageScopeNote());
         payload.put("relevance_note", inspection.relevanceNote());
         payload.put("notes", inspection.notes());
@@ -175,7 +188,8 @@ public class DocumentService {
         for (var item : inspection.checklistResults()) {
             var entry = checklist.addObject().put("item_id", item.itemId()).put("label", item.label())
                     .put("value", item.value() == null ? null : item.value().name())
-                    .put("measured_value", item.measuredValue()).put("memo", item.memo());
+                    .put("measured_value", item.measuredValue()).put("measured_unit", item.measuredUnit())
+                    .put("damage_item_no", item.damageItemNo()).put("memo", item.memo());
             var ids = item.evidenceIds() == null ? List.<Long>of() : item.evidenceIds();
             entry.set("evidence_ids", mapper.valueToTree(ids.stream().map(Object::toString).toList()));
         }

@@ -80,7 +80,7 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 | SupplementRequest | id, reportId, observationId, document, reviewStatus | B |
 | Team | id, availableMinutes, permittedRegions | B |
 | Assignment | id, teamId, reportId, estimatedMinutes, visitOrder, status | B |
-| Inspection | id, reportId, checklistResults, inspectedDamageAreaM2, evidenceIds, notes | B |
+| Inspection | id, reportId, checklistResults, itemResults(항목별 실측량), inspectedDamageAreaM2(기존 면적), evidenceIds, notes | B |
 | Document | id, inspectionId, reportId, version, content, createdAt | B |
 
 ### 관계
@@ -214,7 +214,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 ## 7. AI Service 계약
 
-필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.5)가 기준이다. 아래에서 Review와 Temporal은 Backend A의 반영 범위를 설명한다. Planning과 Document의 항목별 실측 연동은 Backend B가 맡는다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
+필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.5)가 기준이다. 아래에서 Review와 Temporal은 Backend A의 반영 범위를 설명한다. Backend B는 같은 입력 계약으로 계획 및 두 문서 형식을 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
 
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
@@ -272,7 +272,8 @@ AI는 의견 문장, 미확인 항목, 근거 ID, 안내 문구만 돌려준다.
 | SUPPLEMENT_REQUEST (보완 요청서) | change_summary(변화 요약), opinion[], recommendation(추가 확인 권고), evidence_ids[], disclaimer | 신고 정보, 최초·추가 관찰 기록 |
 | INSPECTION_REGISTER (조사대장) | opinion[](현장 확인 / 사진 관찰 / 농민 신고 구분), unconfirmed_items[], evidence_ids[], disclaimer | 신고 정보(신고 번호, 신고인, 주소, 작물, 재해 유형·발생일, 경작 면적), 농가 추정 면적, 현장 실측 면적, 체크리스트 결과, 조사자·조사일 |
 
-- 농가 추정값과 현장 실측값은 구분해서 싣고, 미확인 값은 그대로 미확인으로 둔다.
+- 조사 결과 등록의 `itemResults[]`에는 `damageItemNo`, `inspectedQuantity`(value, unit), `evidenceIds`를 담는다. 체크리스트는 `measuredUnit`과 `damageItemNo`를 지원한다. 피해 항목이 있으면 조사 계획은 항목별 `C-03-NN`과 `MEASUREMENT`를 사용한다.
+- 보고서 스냅샷의 신고 피해물량, 후속 추정량, 현장 실측량을 각각 보존한다. 이전 단일 면적 필드는 기존 화면과 기록 조회에 사용하고 AI에는 v0.5 형식으로 보낸다.
 - 문서 버전 관리와 담당자 검토·수정·확정은 Backend B가 한다.
 
 조사팀 배치(Allocation)는 AI Service가 아니라 백엔드의 결정적 규칙으로 실행한다.

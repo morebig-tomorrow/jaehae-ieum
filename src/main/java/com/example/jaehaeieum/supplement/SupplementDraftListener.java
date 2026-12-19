@@ -1,7 +1,6 @@
 package com.example.jaehaeieum.supplement;
 
 import java.io.UncheckedIOException;
-import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -18,14 +17,12 @@ import com.example.jaehaeieum.ai.AiClient;
 import com.example.jaehaeieum.analysis.SupplementRecommendedEvent;
 import com.example.jaehaeieum.disaster.DisasterEvent;
 import com.example.jaehaeieum.disaster.DisasterEventService;
-import com.example.jaehaeieum.evidence.EvidenceResponse;
-import com.example.jaehaeieum.evidence.EvidenceService;
+import com.example.jaehaeieum.inspection.InspectionCaseInput;
 import com.example.jaehaeieum.global.ApiException;
 import com.example.jaehaeieum.global.clock.DemoClock;
 import com.example.jaehaeieum.observation.ObservationType;
 import com.example.jaehaeieum.observation.TimelineService;
 import com.example.jaehaeieum.observation.dto.ObservationResponse;
-import com.example.jaehaeieum.report.dto.ReportResponse;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -37,16 +34,16 @@ class SupplementDraftListener {
     private static final Logger log = LoggerFactory.getLogger(SupplementDraftListener.class);
     private final TimelineService timelines;
     private final DisasterEventService disasters;
-    private final EvidenceService evidenceService;
+    private final InspectionCaseInput inputs;
     private final SupplementService supplements;
     private final AiClient ai;
     private final ObjectMapper mapper;
 
-    SupplementDraftListener(TimelineService timelines, DisasterEventService disasters, EvidenceService evidenceService,
+    SupplementDraftListener(TimelineService timelines, DisasterEventService disasters, InspectionCaseInput inputs,
             SupplementService supplements, AiClient ai, ObjectMapper mapper) {
         this.timelines = timelines;
         this.disasters = disasters;
-        this.evidenceService = evidenceService;
+        this.inputs = inputs;
         this.supplements = supplements;
         this.ai = ai;
         this.mapper = mapper;
@@ -81,9 +78,9 @@ class SupplementDraftListener {
 
         try {
             ObjectNode request = mapper.createObjectNode().put("document_type", "SUPPLEMENT_REQUEST");
-            request.set("report", reportInput(timeline.report(), disaster));
-            request.set("initial_observation", observationInput(initial));
-            request.set("current_observation", observationInput(current));
+            request.set("report", inputs.report(timeline.report(), disaster));
+            request.set("initial_observation", inputs.observation(initial, timeline.report()));
+            request.set("current_observation", inputs.observation(current, timeline.report()));
             request.set("temporal_result", temporal.result());
 
             var response = ai.call(AiAgent.DOCUMENT, request);
@@ -98,42 +95,6 @@ class SupplementDraftListener {
         }
 
         supplements.saveDraft(event, draft);
-    }
-
-    private ObjectNode reportInput(ReportResponse report, DisasterEvent disaster) {
-        return mapper.createObjectNode()
-                .put("report_id", report.reportNumber())
-                .put("disaster_event_id", report.disasterEventId().toString())
-                .put("disaster_type", disaster.getDisasterType())
-                .put("disaster_occurred_at", DemoClock.toKst(disaster.getOccurredAt()).toLocalDate().toString())
-                .put("reported_at", iso(report.reportedAt()))
-                .put("region", report.region())
-                .put("crop_type", report.cropType())
-                .put("cultivation_area_m2", report.cultivationAreaM2())
-                .put("initial_damage_area_m2", report.initialDamageAreaM2());
-    }
-
-    private ObjectNode observationInput(ObservationResponse observation) {
-        ObjectNode node = mapper.createObjectNode()
-                .put("observation_id", observation.id().toString())
-                .put("observation_type", observation.observationType().name())
-                .put("observed_at", iso(observation.observedAt()))
-                .put("submitted_at", iso(observation.submittedAt()))
-                .put("description", observation.description())
-                .put("estimated_damage_area_m2", observation.estimatedDamageAreaM2());
-        var symptoms = node.putArray("symptoms");
-        observation.symptoms().forEach(symptoms::add);
-
-        var evidences = node.putArray("evidences");
-        for (EvidenceResponse evidence : observation.evidences()) {
-            evidences.addObject()
-                    .put("evidence_id", evidence.id().toString())
-                    .put("image_url", evidenceService.toDataUrl(evidenceService.get(evidence.id())))
-                    .put("captured_at", iso(evidence.capturedAt()))
-                    .put("subject", evidence.subject().name())
-                    .put("source", evidence.source().name());
-        }
-        return node;
     }
 
     private ObjectNode checkedOpinion(JsonNode result, ObservationResponse initial, ObservationResponse current) {
@@ -169,9 +130,5 @@ class SupplementDraftListener {
             }
         }
         return ids;
-    }
-
-    private static String iso(OffsetDateTime dateTime) {
-        return dateTime == null ? null : dateTime.toString();
     }
 }

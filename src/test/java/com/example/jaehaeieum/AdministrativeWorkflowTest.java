@@ -42,14 +42,21 @@ class AdministrativeWorkflowTest {
         long reportId = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON).content("""
                 {"disasterEventId": %d, "farmerId": "workflow-demo", "location": "서귀포시 남원읍",
                  "region": "남원읍", "cropType": "노지감귤", "cultivationAreaM2": 3300,
-                 "initialDamageAreaM2": 1000, "observedAt": "2026-12-07T08:00:00+09:00",
+                 "initialDamageAreaM2": 1000, "damageItems":[
+                    {"itemNo":1,"facilityName":"노지감귤","totalAreaM2":3300,"reportedQuantity":{"value":1000,"unit":"㎡"}},
+                    {"itemNo":2,"facilityName":"감귤나무","totalAreaM2":20,"reportedQuantity":{"value":40,"unit":"주"}}],
+                 "observedAt": "2026-12-07T08:00:00+09:00",
                  "description": "과피 상처"}
                 """.formatted(disasterId))).andExpect(status().isCreated())).path("report").path("id").asLong();
         String report = "/api/reports/" + reportId;
         mvc.perform(post(report + "/submit").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"supplementUnavailableReason\":\"촬영 불가\"}"))
                 .andExpect(status().isOk());
-        mvc.perform(get(report + "/inspection-plan")).andExpect(status().isOk());
+        mvc.perform(get(report + "/inspection-plan")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("LIVE"))
+                .andExpect(jsonPath("$.plan.checklist[2].item_id").value("C-03-01"))
+                .andExpect(jsonPath("$.plan.checklist[3].damage_item_no").value(2))
+                .andExpect(jsonPath("$.plan.checklist[3].input_type").value("MEASUREMENT"));
         mvc.perform(post(report + "/inspections/start")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
         mvc.perform(get("/api/reports").param("status", "SUBMITTED"))
@@ -60,7 +67,9 @@ class AdministrativeWorkflowTest {
         long observationId = body(mvc.perform(post(report + "/observations")
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"observedAt":"2026-12-11T08:00:00+09:00", "description":"낙과",
-                         "symptoms":["낙과"], "estimatedDamageAreaM2":1800}
+                         "symptoms":["낙과"],"itemEstimates":[
+                             {"itemNo":1,"reportedQuantity":{"value":1800,"unit":"㎡"}},
+                             {"itemNo":2,"reportedQuantity":{"value":50,"unit":"주"}}]}
                         """)).andExpect(status().isCreated())).path("id").asLong();
         String analyze = "/api/observations/" + observationId + "/analyze";
         mvc.perform(post(analyze)).andExpect(status().isOk());
@@ -74,8 +83,8 @@ class AdministrativeWorkflowTest {
         mvc.perform(get(report + "/inspection-plan")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.changeRequired").value(true));
         mvc.perform(get(report + "/timeline")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.entries[0].observation.estimatedDamageAreaM2").value(1000))
-                .andExpect(jsonPath("$.entries[1].observation.estimatedDamageAreaM2").value(1800));
+                .andExpect(jsonPath("$.report.damageItems[0].reportedQuantity.value").value(1000))
+                .andExpect(jsonPath("$.entries[1].observation.itemEstimates[0].reportedQuantity.value").value(1800));
 
         JsonNode allocation = body(mvc.perform(post("/api/allocations")
                 .header("Idempotency-Key", "workflow-demo-allocation")));
@@ -99,21 +108,30 @@ class AdministrativeWorkflowTest {
                         new byte[] {(byte) 0xFF, (byte) 0xD8, 1, 2}))
                 .param("source", "INSPECTOR").param("subject", "FIELD_OVERVIEW"))
                 .andExpect(status().isCreated())).path("id").asLong();
+        mvc.perform(post(report + "/inspections").contentType(MediaType.APPLICATION_JSON).content("""
+                {"inspectorName":"시연 조사자","checklistResults":[],"evidenceIds":[],
+                 "itemResults":[{"damageItemNo":3,"inspectedQuantity":{"value":1,"unit":"주"}}]}
+                """)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_DAMAGE_ITEM"));
         mvc.perform(post(report + "/inspections").header("Idempotency-Key", "workflow-inspection")
                 .contentType(MediaType.APPLICATION_JSON).content("""
-                        {"inspectorName":"시연 조사자", "inspectedDamageAreaM2":1650,
-                         "checklistResults":[{"itemId":"C-03","label":"실제 피해 면적 측정",
-                                              "value":"CONFIRMED","measuredValue":1650,"evidenceIds":[%d]}],
+                        {"inspectorName":"시연 조사자",
+                         "checklistResults":[{"itemId":"C-03-02","label":"실제 피해물량 측정","damageItemNo":2,
+                                              "value":"CONFIRMED","measuredValue":45,"measuredUnit":"주","evidenceIds":[%d]}],
+                         "itemResults":[{"damageItemNo":1,"inspectedQuantity":{"value":1650,"unit":"㎡"}},
+                                        {"damageItemNo":2,"inspectedQuantity":{"value":45,"unit":"주"},"evidenceIds":[%d]}],
                          "evidenceIds":[%d]}
-                        """.formatted(photoId, photoId))).andExpect(status().isCreated());
+                        """.formatted(photoId, photoId, photoId))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.itemResults[1].inspectedQuantity.unit").value("주"));
 
         String register = report + "/documents";
         JsonNode draft = body(mvc.perform(post(register).header("Idempotency-Key", "workflow-register")));
         long documentId = draft.path("id").asLong();
-        assertThat(draft.path("content").path("report").path("initialDamageAreaM2").decimalValue())
+        assertThat(draft.path("content").path("report").path("damageItems").get(0).path("reportedQuantity").path("value").decimalValue())
                 .isEqualByComparingTo("1000");
-        assertThat(draft.path("content").path("inspection").path("inspectedDamageAreaM2").decimalValue())
+        assertThat(draft.path("content").path("inspection").path("itemResults").get(0).path("inspectedQuantity").path("value").decimalValue())
                 .isEqualByComparingTo("1650");
+        assertThat(draft.path("content").path("farmerEstimates").get(1).path("itemEstimates").get(1)
+                .path("reportedQuantity").path("value").asInt()).isEqualTo(50);
         assertThat(draft.path("content").path("evidenceIds").get(0).asLong()).isEqualTo(photoId);
         JsonNode replay = body(mvc.perform(post(register).header("Idempotency-Key", "workflow-register")));
         assertThat(replay.path("id").asLong()).isEqualTo(documentId);

@@ -3,6 +3,9 @@ package com.example.jaehaeieum.inspection;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -12,10 +15,15 @@ import com.example.jaehaeieum.evidence.EvidenceSource;
 import com.example.jaehaeieum.global.ApiException;
 import com.example.jaehaeieum.global.clock.DemoClock;
 import com.example.jaehaeieum.observation.TimelineService;
+import com.example.jaehaeieum.report.DamageItem;
+import com.example.jaehaeieum.report.DamageQuantity;
 import com.example.jaehaeieum.report.ReportService;
 import com.example.jaehaeieum.report.ReportStatus;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -34,17 +42,29 @@ public class InspectionService {
     }
 
     public record ChecklistResult(@NotBlank String itemId, @NotBlank String label, Value value,
-            BigDecimal measuredValue, String memo, List<@NotNull Long> evidenceIds) {
+            @PositiveOrZero BigDecimal measuredValue, String memo, List<@NotNull Long> evidenceIds,
+            @Size(max = 30) String measuredUnit, @Min(1) @Max(10) Integer damageItemNo) {
+    }
+
+    public record ItemResult(@Min(1) @Max(10) int damageItemNo, @Valid DamageQuantity inspectedQuantity,
+            List<@NotNull Long> evidenceIds) {
+        public ItemResult {
+            evidenceIds = evidenceIds == null ? List.of() : evidenceIds;
+        }
     }
 
     public record Request(@NotBlank @Size(max = 255) String inspectorName, OffsetDateTime inspectedAt,
             @NotNull List<@Valid @NotNull ChecklistResult> checklistResults, BigDecimal inspectedDamageAreaM2,
-            @NotNull List<@NotNull Long> evidenceIds, String notes, String damageScopeNote, String relevanceNote) {
+            @NotNull List<@NotNull Long> evidenceIds, String notes, String damageScopeNote, String relevanceNote,
+            @Size(max = 10) List<@Valid @NotNull ItemResult> itemResults) {
+        public Request {
+            itemResults = itemResults == null ? List.of() : itemResults;
+        }
     }
 
     public record Response(Long id, Long reportId, String inspectorName, OffsetDateTime inspectedAt,
             List<ChecklistResult> checklistResults, BigDecimal inspectedDamageAreaM2, List<Long> evidenceIds,
-            String notes, String damageScopeNote, String relevanceNote) {
+            String notes, String damageScopeNote, String relevanceNote, List<ItemResult> itemResults) {
     }
 
     private final InspectionRepository inspections;
@@ -110,14 +130,37 @@ public class InspectionService {
                 throw ApiException.badRequest("INVALID_INSPECTION_EVIDENCE", "이 조사에 연결할 수 없는 현장 사진입니다.");
             }
         }
+        Map<Integer, DamageItem> damageItems = report.getDamageItems().stream()
+                .collect(Collectors.toMap(DamageItem::itemNo, Function.identity()));
         Set<String> itemIds = new HashSet<>();
         for (var item : request.checklistResults()) {
             if (!itemIds.add(item.itemId())) {
                 throw ApiException.badRequest("DUPLICATE_CHECKLIST_ITEM", "체크리스트 항목이 중복되었습니다.");
             }
-            validateArea(item.measuredValue(), report.getCultivationAreaM2());
+            DamageItem damageItem = item.damageItemNo() == null ? null : requireDamageItem(damageItems, item.damageItemNo());
+            String unit = item.measuredUnit();
+            if (item.measuredValue() != null && item.damageItemNo() != null && (unit == null || unit.isBlank())) {
+                throw ApiException.badRequest("MEASUREMENT_UNIT_REQUIRED", "항목별 측정값의 단위를 입력해 주세요.");
+            }
+            if (unit == null || "㎡".equals(unit)) {
+                validateArea(item.measuredValue(), damageItem == null
+                        ? report.getCultivationAreaM2() : damageItem.totalAreaM2());
+            }
             if (item.evidenceIds() != null && !evidenceIds.containsAll(item.evidenceIds())) {
                 throw ApiException.badRequest("INVALID_INSPECTION_EVIDENCE", "체크리스트 사진을 현장조사 사진에 포함해 주세요.");
+            }
+        }
+        Set<Integer> measuredItems = new HashSet<>();
+        for (var result : request.itemResults()) {
+            DamageItem damageItem = requireDamageItem(damageItems, result.damageItemNo());
+            if (!measuredItems.add(result.damageItemNo())) {
+                throw ApiException.badRequest("DUPLICATE_DAMAGE_ITEM", "같은 피해 항목의 실측 결과가 중복되었습니다.");
+            }
+            if (result.inspectedQuantity() != null) {
+                validateArea(result.inspectedQuantity().squareMetres(), damageItem.totalAreaM2());
+            }
+            if (!evidenceIds.containsAll(result.evidenceIds())) {
+                throw ApiException.badRequest("INVALID_INSPECTION_EVIDENCE", "항목별 사진을 현장조사 사진에 포함해 주세요.");
             }
         }
         reports.changeStatus(reportId, ReportStatus.INSPECTED);
@@ -126,6 +169,7 @@ public class InspectionService {
         inspection.inspectorName = request.inspectorName();
         inspection.inspectedAt = request.inspectedAt() == null ? clock.now() : request.inspectedAt();
         inspection.checklistResults = mapper.writeValueAsString(request.checklistResults());
+        inspection.itemResults = mapper.writeValueAsString(request.itemResults());
         inspection.inspectedDamageAreaM2 = request.inspectedDamageAreaM2();
         inspection.evidenceIds.addAll(request.evidenceIds());
         inspection.notes = request.notes();
@@ -159,7 +203,16 @@ public class InspectionService {
         List<ChecklistResult> checklist = mapper.readValue(row.checklistResults, new TypeReference<>() {});
         return new Response(row.id, row.reportId, row.inspectorName, DemoClock.toKst(row.inspectedAt),
                 checklist, row.inspectedDamageAreaM2, List.copyOf(row.evidenceIds),
-                row.notes, row.damageScopeNote, row.relevanceNote);
+                row.notes, row.damageScopeNote, row.relevanceNote,
+                row.itemResults == null ? List.of() : mapper.readValue(row.itemResults, new TypeReference<>() {}));
+    }
+
+    private DamageItem requireDamageItem(Map<Integer, DamageItem> items, int number) {
+        DamageItem item = items.get(number);
+        if (item == null) {
+            throw ApiException.badRequest("INVALID_DAMAGE_ITEM", "신고서에 없는 피해 항목입니다.");
+        }
+        return item;
     }
 
     private void validateArea(BigDecimal area, BigDecimal cultivationArea) {

@@ -12,7 +12,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * AI Service가 준비되기 전 병렬 개발용 고정 응답. 결과 모양은 AI 계약 v0.2를 따르고, 내용은 시연 사례(노지감귤 우박)에 맞췄다.
+ * AI Service가 준비되기 전 병렬 개발용 고정 응답. 결과 모양은 AI 계약 v0.5를 따르고, 내용은 시연 사례(노지감귤 우박)에 맞췄다.
  * 요청에 들어온 ID만 근거로 쓰고, 면적 증가율 같은 수치는 만들지 않는다.
  */
 public class FixtureAiClient extends AiClient {
@@ -166,7 +166,15 @@ public class FixtureAiClient extends AiClient {
         ArrayNode checklist = result.putArray("checklist");
         checklistItem(checklist, "C-01", "농지·작물 일치", "MATCH");
         checklistItem(checklist, "C-02", "재해 관련성", "MATCH");
-        checklistItem(checklist, "C-03", "실제 피해 면적 측정", "MEASUREMENT_M2");
+        var items = request.path("report").path("damage_items");
+        if (items.isEmpty()) {
+            checklistItem(checklist, "C-03", "실제 피해물량 측정", "MEASUREMENT");
+        }
+        for (var item : items) {
+            int number = item.path("item_no").asInt();
+            checklistItem(checklist, "C-03-%02d".formatted(number), "실제 피해물량 측정", "MEASUREMENT");
+            ((ObjectNode) checklist.get(checklist.size() - 1)).put("damage_item_no", number);
+        }
         checklistItem(checklist, "C-04", "현장 사진", "PHOTO");
         checklistItem(checklist, "S-01", "변색·부패 과실 확인", "PHENOMENON");
         result.put("complexity", "MEDIUM");
