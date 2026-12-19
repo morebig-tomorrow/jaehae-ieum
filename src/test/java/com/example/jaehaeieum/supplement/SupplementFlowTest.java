@@ -71,7 +71,7 @@ class SupplementFlowTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].reviewStatus").value("PENDING"))
                 .andExpect(jsonPath("$[0].analysisId").value(analysisId))
-                .andExpect(jsonPath("$[0].document.aiSource").value("MOCK"))
+                .andExpect(jsonPath("$[0].document.aiSource").value("LIVE"))
                 .andExpect(jsonPath("$[0].document.initialObservation.estimatedDamageAreaM2").value(1000))
                 .andExpect(jsonPath("$[0].document.currentObservation.estimatedDamageAreaM2").value(1800)));
         mvc.perform(patch("/api/supplements/" + supplements.get(0).get("id").asLong())

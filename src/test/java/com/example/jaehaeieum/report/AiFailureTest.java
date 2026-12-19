@@ -23,7 +23,7 @@ import com.example.jaehaeieum.global.clock.DemoClock;
  */
 @SpringBootTest(properties = {
         "jaehae.storage.local-dir=build/test-uploads",
-        "jaehae.ai.mode=http",
+        "test.ai.fixture=false",
         "jaehae.ai.base-url=http://127.0.0.1:9",
         "jaehae.ai.timeout=2s"})
 @AutoConfigureMockMvc

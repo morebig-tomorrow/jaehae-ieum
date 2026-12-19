@@ -44,7 +44,7 @@ public class ObservationController {
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
         Observation saved = service.addFollowUp(reportId, request.observedAt(), request.description(),
                 request.symptoms(), request.estimatedDamageAreaM2(), request.evidenceIds() == null ? List.of() : request.evidenceIds(),
-                idempotencyKey);
+                idempotencyKey, request.itemEstimates());
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(saved));
     }
 

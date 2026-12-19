@@ -6,12 +6,14 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import com.example.jaehaeieum.ai.AiAgent;
+import com.example.jaehaeieum.ai.AiSource;
 
 public interface AiAnalysisRepository extends JpaRepository<AiAnalysis, Long> {
 
     Optional<AiAnalysis> findByDedupKey(String dedupKey);
 
-    List<AiAnalysis> findByReportIdOrderByCreatedAtAscIdAsc(Long reportId);
+    List<AiAnalysis> findByReportIdAndSourceOrderByCreatedAtAscIdAsc(Long reportId, AiSource source);
 
-    Optional<AiAnalysis> findFirstByReportIdAndAgentTypeOrderByIdDesc(Long reportId, AiAgent agentType);
+    Optional<AiAnalysis> findFirstByReportIdAndAgentTypeAndSourceOrderByIdDesc(
+            Long reportId, AiAgent agentType, AiSource source);
 }

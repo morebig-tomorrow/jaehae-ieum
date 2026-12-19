@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 비어 있는 DB에 시연용 가상 재해 사건을 넣는다. 신고 기한은 보고요령 제7조의 10일 원칙을 따른 가정값이다.
  */
 @Component
+@Order(0)
 @ConditionalOnProperty(name = "jaehae.demo.seed-data", havingValue = "true")
 public class DemoDisasterSeeder implements ApplicationRunner {
 

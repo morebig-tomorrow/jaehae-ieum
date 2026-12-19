@@ -76,7 +76,7 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 | Observation | id, reportId, observationType(INITIAL / FOLLOW_UP), observedAt, submittedAt, description, symptoms(증상 목록), estimatedDamageAreaM2, afterDeadline | A |
 | MonitoringCheckpoint | id, reportId, dayNumber, dueDate, tasks, observationId(기록되면 연결) | A |
 | Evidence | id, observationId 또는 현장조사 참조, storageKey, originalFilename, contentType, capturedAt, uploadedAt, source(FARMER / INSPECTOR), subject(촬영 대상, AI 계약의 PhotoSubject) | A (조사 사진은 B 협의) |
-| AIAnalysis | id, reportId, observationId, agentType, status, source(MOCK / LIVE), nextAction, result, errorMessage, evidenceIds, comparedObservationIds, createdAt, completedAt | A·B 공통 계약, A 관리 |
+| AIAnalysis | id, reportId, observationId, agentType, status, source(LIVE), nextAction, result, errorMessage, evidenceIds, comparedObservationIds, createdAt, completedAt | A·B 공통 계약, A 관리 |
 | SupplementRequest | id, reportId, observationId, document, reviewStatus | B |
 | Team | id, availableMinutes, permittedRegions | B |
 | Assignment | id, teamId, reportId, estimatedMinutes, visitOrder, status | B |
@@ -99,13 +99,13 @@ Inspection    1 ── N Document
 구현보고서의 데이터 표는 요약본이다. 둘이 다르면 이 문서를 따른다.
 
 - Evidence는 `image_url` 대신 `storageKey` 를 저장하고, 화면용 URL은 조회할 때 만든다.
-- AIAnalysis의 `reportId`, `comparedObservationIds`, `status` 는 시점별 비교 근거를 남기기 위해 유지한다. 비교 대상은 AI 계약 v0.2에 맞춰 여러 관찰을 담는다.
+- AIAnalysis의 `reportId`, `comparedObservationIds`, `status` 는 시점별 비교 근거를 남기기 위해 유지한다. 비교 대상은 AI 계약에 맞춰 여러 관찰을 담는다.
 - Document는 Inspection의 필드로 합치지 않고 별도 엔티티로 버전을 관리한다.
 
 A 모듈의 구현 기준(팀 확인 필요):
 
 - ID는 Long 자동 증가. 업무 번호 `JEJU-{연도}-{4자리}` 는 Report.reportNumber에 따로 둔다.
-- 최초 피해 면적은 Report.initialDamageAreaM2 하나에만 둔다. 최초 Observation의 estimatedDamageAreaM2는 비워 두고, 응답에서는 Report 값을 보여준다.
+- Report.damageItems는 신고 항목별 시설명, 총면적, 피해물량 값과 단위를 보존한다. Observation.itemEstimates는 추가 관찰의 항목별 신고인 추정값이다. 사진은 damageItemNo로 피해 항목에 연결하며 미지정 상태도 지원한다. 기존 단일 작물·면적 신고는 AI 호출에서 첫 번째 항목으로 변환한다. 앱의 기존 단일 면적 필드는 항목이 하나이고 단위가 ㎡일 때만 함께 제공한다.
 - 모듈 사이는 엔티티 연관관계 대신 ID 컬럼으로 잇는다. 외래키 제약은 두지 않았다.
 - Observation.afterDeadline은 제출 시각과 재해 사건의 신고 기한을 비교해 제출 때 한 번 저장한다.
 
@@ -136,10 +136,12 @@ SupplementReviewStatus:  PENDING -> ACCEPTED / DEFERRED / NEEDS_REVIEW
 
 ### 최초 신고
 
-1. `POST /reports`: 초안과 초기 Observation 생성. `POST /evidences` 로 사진을 올리고 식별자를 받는다.
+초안을 만들기 전 `POST /api/evidences/check`에 사진 한 장, `disasterEventId`, `subject`를 multipart로 보낸다. 백엔드는 기존 `/ai/review` 결과에서 선택한 촬영 대상과 사진 품질을 확인해 `SUITABLE`, `RETAKE`, `UNAVAILABLE` 중 하나와 안내 문구를 돌려준다. 이때 신고, 사진 파일, 분석 이력은 생성하지 않는다. 초안을 만들 때 최종 선택한 사진만 기존 업로드 API로 저장한다.
+
+1. 웹에서 `POST /evidences` 로 사진을 올리고 `POST /reports` 로 초안과 초기 Observation을 만든다. 등록 농지가 한 곳이면 주소, 권역, 작물, 경작 면적을 가져온다. 여러 곳이면 농민이 초안에서 해당 농지를 고른다. 새 사진 초안의 최초 관찰 시각은 앱에 사진을 기록한 시각이다. 사진 자체의 촬영 시각은 별도로 보존하며 알 수 없으면 비워 둔다.
 2. `POST /reports/{id}/review`: 필수 입력은 백엔드가 검증하고, 사진은 `/ai/review` 가 분석한다. 결과는 AIAnalysis로 저장한다.
 3. 필요하면 사진을 더 올리고 재검토한다. 보완이 불가능하면 사유를 기록한다.
-4. `POST /reports/{id}/submit`: 원본과 초기 증거를 확정하고 기본 재관찰 일정(3일 차, 5일 차)을 등록한다.
+4. 농민이 초안을 확인하고 직접 제출하면 `POST /reports/{id}/submit` 이 원본과 초기 증거를 확정하고 기본 재관찰 일정(3일 차, 5일 차)을 등록한다. 주소, 권역, 작물, 최초 관찰 시각은 제출에 필요하다. 경작 면적과 농민 추정 피해 면적이 미확인이면 `null` 로 제출할 수 있다. 공무원 신고 목록에는 제출된 건이 표시된다.
 
 AI 호출이 실패해도 1, 3, 4는 진행된다.
 
@@ -212,12 +214,12 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 ## 7. AI Service 계약
 
-필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.2)가 기준이다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
+필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.5)가 기준이다. 아래에서 Review와 Temporal은 Backend A의 반영 범위를 설명한다. Planning과 Document의 항목별 실측 연동은 Backend B가 맡는다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
 
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
 | POST /ai/review | 신고서 AI 검토, 재검토 / P0 | `report`, `observation`(최초 관찰, 사진 포함) | observed_damage[], evidence_quality[](사진별), consistency, satisfied_evidence[], missing_evidence[], guidance[], farmer_message, review_items[], recheck_recommended | REQUEST_MORE_EVIDENCE / READY_TO_SUBMIT |
-| POST /ai/temporal | 추가 관찰 제출 / P0 | `report`, `previous_observations[]`(최초 신고 포함, 시간순), `current_observation` | current_observation_id, compared_observation_ids[], new_observations[], persistent_observations[], comparison[], comparability(SAME / DIFFERENT / UNKNOWN), uncertainty[], review_items[], supplement_recommended, area_change(농민 추정값, is_official=false), evidence_ids[] | CREATE_SUPPLEMENT_DRAFT / RECORD_ONLY |
+| POST /ai/temporal | 추가 관찰 제출 / P0 | `report`, `previous_observations[]`(최초 신고 포함, 시간순), `current_observation` | current_observation_id, compared_observation_ids[], new_observations[], persistent_observations[], comparison[], comparability(SAME / DIFFERENT / UNKNOWN), uncertainty[], review_items[], supplement_recommended, area_changes[](항목별 신고인 추정값, is_official=false), evidence_ids[] | CREATE_SUPPLEMENT_DRAFT / RECORD_ONLY |
 | POST /ai/plan | 신고 접수, 자료 갱신, 현장조사 준비 / P0 | `report`, `observations[]`, 검토·비교 결과, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes, priority_reasons[] | READY_FOR_ALLOCATION |
 | POST /ai/document | 보완 권장, 현장조사 완료 / P0 | `document_type`(SUPPLEMENT_REQUEST / INSPECTION_REGISTER)에 따라 다름 | 의견 문장, 미확인 항목, 근거 ID만. 아래 문서 필드 매핑 섹션 참고 | AWAIT_OFFICER_REVIEW |
 | POST /ai/monitor | 최초 신고 확정 / P1 | `report`, observed_damage[], recent_observations[] | monitoring_required, reason, checkpoints[{day, tasks[], photo_targets[]}], disclaimer | SCHEDULE_MONITORING / NONE |
@@ -236,25 +238,24 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
   "result": {},
   "next_action": "READY_TO_SUBMIT",
   "errors": [],
-  "mode": "mock"
+  "mode": "live"
 }
 ```
 
 - `next_action` 은 항상 값이 있다. AI가 실패하면 `MANUAL_INPUT` 이다. 백엔드는 AIAnalysis.nextAction에 저장한다.
 - `errors` 는 `{code, message, field}` 배열이다. `message` 는 화면에 보여줘도 되는 한국어 문장이다.
-- `mode` 는 결과를 만든 방식(`mock` / `live`)이다. 백엔드는 이 값을 AIAnalysis.source(MOCK / LIVE)로 기록한다. 백엔드 자체 Mock(`jaehae.ai.mode=mock`)이면 MOCK이다.
+- `mode=live` 응답을 AIAnalysis.source(LIVE)로 기록한다. 이전 고정 응답은 사용자 화면의 분석 결과에서 제외한다.
 - AI 실패는 HTTP 200에 `success=false`, 요청 형식 오류는 422로 온다. 백엔드는 둘 다 AIAnalysis를 FAILED로 남기고, 신고 접수·제출을 막지 않는다.
 
 ### 백엔드가 보내는 요청
 
 - **ID**: `report_id`, `observation_id`, `evidence_id`, `disaster_event_id` 는 모두 문자열이다. `report_id` 는 업무 번호이고, 확정 전에는 `DRAFT-{id}` 다.
-- **ReportInput**: report_id, disaster_event_id, disaster_type, disaster_occurred_at(날짜 `YYYY-MM-DD`), reported_at, region, crop_type, cultivation_area_m2, initial_damage_area_m2. 신고인 식별자와 주소(`location`)는 보내지 않는다.
-- **ObservationInput**: observation_id, observation_type, observed_at, submitted_at, description, symptoms[], estimated_damage_area_m2, evidences[]. 최초 관찰의 추정 면적은 Report.initialDamageAreaM2를 보낸다.
+- **ReportInput**: report_id, disaster_event_id, disaster_type(재해 사건 코드), disaster_name, disaster_occurred_at(날짜 `YYYY-MM-DD`), reported_at, region, damage_items[]. 항목 번호는 1~10이고 중복할 수 없다. 각 항목은 facility_name, total_area_m2, reported_quantity(값과 단위)를 갖는다. 신고인 식별자와 주소(`location`)는 보내지 않는다.
+- **ObservationInput**: observation_id, observation_type, observed_at, submitted_at, description, symptoms[], item_estimates[], evidences[]. 최초 피해물량은 ReportInput.damage_items에 포함한다. 추가 관찰의 추정값은 item_estimates에 항목 번호, 값, 단위를 함께 보낸다.
 - **EvidenceInput**: evidence_id, image_url, captured_at, subject, source.
 - **사진 전달**: `image_url` 에 data URL(`data:image/jpeg;base64,...`)을 넣는다. 사진이 로컬 디스크에 있고 배포 위치와 서비스 간 인증이 정해지지 않아서다. Object Storage가 정해지면 서명 URL을 다시 검토한다. 요청 크기를 줄이려고 업로드는 JPEG·PNG만 받는다.
 - **시간 제한**: 백엔드 호출 제한(`jaehae.ai.timeout`)은 100초다. AI 쪽 `AGENT_TIMEOUT_SECONDS`(기본 90초)보다 길게 둔다.
 - **시점 비교 결과 저장**: 응답의 `compared_observation_ids` 를 AIAnalysis.comparedObservationIds에 저장한다. 응답에 없으면 보낸 이전 관찰 전체를 저장한다. `next_action=CREATE_SUPPLEMENT_DRAFT` 이거나 `supplement_recommended=true` 면 SupplementRecommendedEvent를 발행한다.
-- `jaehae.ai.mode=mock` 이면 `ai/MockAiResponder` 의 고정 응답을 쓴다. 결과 모양은 v0.2와 같다.
 
 ### 보완 요청 조회와 검토
 

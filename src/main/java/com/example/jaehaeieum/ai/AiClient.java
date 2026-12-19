@@ -24,15 +24,11 @@ import tools.jackson.databind.node.ObjectNode;
 @EnableConfigurationProperties(AiProperties.class)
 public class AiClient {
 
-    private final AiProperties properties;
     private final ObjectMapper mapper;
-    private final MockAiResponder mockResponder;
     private final RestClient restClient;
 
-    public AiClient(AiProperties properties, ObjectMapper mapper, MockAiResponder mockResponder) {
-        this.properties = properties;
+    public AiClient(AiProperties properties, ObjectMapper mapper) {
         this.mapper = mapper;
-        this.mockResponder = mockResponder;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(properties.timeoutOrDefault());
         factory.setReadTimeout(properties.timeoutOrDefault());
@@ -42,16 +38,7 @@ public class AiClient {
                 .build();
     }
 
-    /** 호출 전에 기록해 둘 출처. 실제 출처는 응답의 mode로 다시 정한다. */
-    public AiSource expectedSource() {
-        return properties.isMock() ? AiSource.MOCK : AiSource.LIVE;
-    }
-
     public AiCallResult call(AiAgent agent, ObjectNode request) {
-        if (properties.isMock()) {
-            MockAiResponder.Response mock = mockResponder.respond(agent, request);
-            return new AiCallResult(mock.result(), mock.nextAction(), List.of(), AiSource.MOCK);
-        }
         String body;
         try {
             body = restClient.post()
@@ -82,9 +69,11 @@ public class AiClient {
             throw new AiCallException("AI 응답에 result 객체가 없습니다 (" + agent.path() + ")");
         }
         JsonNode nextAction = root.get("next_action");
-        AiSource source = "mock".equalsIgnoreCase(root.path("mode").asString("")) ? AiSource.MOCK : AiSource.LIVE;
+        if (!"live".equals(root.path("mode").asString(""))) {
+            throw new AiCallException("실제 AI 분석 응답을 받지 못했습니다 (" + agent.path() + ")");
+        }
         return new AiCallResult(result, nextAction == null || nextAction.isNull() ? null : nextAction.asString(),
-                errors, source);
+                errors, AiSource.LIVE);
     }
 
     private JsonNode readTree(AiAgent agent, String body) {

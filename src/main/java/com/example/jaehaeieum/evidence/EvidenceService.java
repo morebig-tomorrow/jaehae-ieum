@@ -41,11 +41,36 @@ public class EvidenceService {
     /** 같은 Idempotency-Key로 다시 올리면 새로 저장하지 않고 처음 결과를 돌려준다. */
     @Transactional
     public Evidence upload(MultipartFile file, OffsetDateTime capturedAt, EvidenceSource source, PhotoSubject subject,
-            String idempotencyKey) {
+            String idempotencyKey, Integer damageItemNo) {
         if (idempotencyKey != null) {
             var existing = repository.findByIdempotencyKey(idempotencyKey);
             if (existing.isPresent()) return existing.get();
         }
+        if (damageItemNo != null && (damageItemNo < 1 || damageItemNo > 10)) {
+            throw ApiException.badRequest("INVALID_DAMAGE_ITEM", "사진의 피해 항목 번호는 1부터 10까지입니다.");
+        }
+        String contentType = validatePhoto(file);
+        String key;
+        try (var in = file.getInputStream()) {
+            key = storage.store(in, file.getOriginalFilename());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        Evidence evidence = new Evidence(key, file.getOriginalFilename(), contentType, file.getSize(), capturedAt,
+                clock.now(), source == null ? EvidenceSource.FARMER : source, subject, idempotencyKey);
+        evidence.setDamageItemNo(damageItemNo);
+        return repository.save(evidence);
+    }
+
+    public void validateDamageItems(Long observationId, Collection<Integer> itemNos) {
+        for (Evidence evidence : findByObservation(observationId)) {
+            if (evidence.getDamageItemNo() != null && !itemNos.contains(evidence.getDamageItemNo())) {
+                throw ApiException.badRequest("INVALID_DAMAGE_ITEM", "사진이 연결된 피해 항목을 확인해 주세요.");
+            }
+        }
+    }
+
+    private static String validatePhoto(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw ApiException.badRequest("EMPTY_FILE", "사진 파일이 비어 있습니다.");
         }
@@ -53,14 +78,17 @@ public class EvidenceService {
         if (contentType == null || !ALLOWED_TYPES.contains(contentType.toLowerCase(java.util.Locale.ROOT))) {
             throw ApiException.badRequest("UNSUPPORTED_IMAGE_TYPE", "JPEG 또는 PNG 사진만 올릴 수 있습니다.");
         }
-        String key;
-        try (var in = file.getInputStream()) {
-            key = storage.store(in, file.getOriginalFilename());
+        return contentType;
+    }
+
+    /** 신고 전 확인용 사진. 시도한 파일은 저장소에 남기지 않는다. */
+    public String toDataUrl(MultipartFile photo) {
+        String type = validatePhoto(photo);
+        try {
+            return "data:" + type + ";base64," + Base64.getEncoder().encodeToString(photo.getBytes());
         } catch (IOException e) {
-            throw new UncheckedIOException(e);
+            throw ApiException.badRequest("UNREADABLE_PHOTO", "사진을 읽지 못했습니다. 다시 골라 주세요.");
         }
-        return repository.save(new Evidence(key, file.getOriginalFilename(), contentType, file.getSize(), capturedAt,
-                clock.now(), source == null ? EvidenceSource.FARMER : source, subject, idempotencyKey));
     }
 
     public Evidence get(Long id) {

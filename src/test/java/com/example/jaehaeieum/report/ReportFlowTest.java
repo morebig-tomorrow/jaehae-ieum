@@ -32,7 +32,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 시연 1~6단계(최초 신고, AI 검토, 확정, 날짜 진행, 추가 제출, 비교)를 Mock AI로 끝까지 돌린다.
+ * 시연 1~6단계(최초 신고, AI 검토, 확정, 날짜 진행, 추가 제출, 비교)를 테스트용 AI 응답로 끝까지 돌린다.
  */
 @SpringBootTest(properties = "jaehae.storage.local-dir=build/test-uploads")
 @AutoConfigureMockMvc
@@ -82,10 +82,10 @@ class ReportFlowTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_AREA"));
 
-        // 2. AI 검토: 농지 전경 사진이 없어 추가 촬영을 권한다. 결과는 Mock임이 표시된다.
+        // 2. AI 검토: 농지 전경 사진이 없어 추가 촬영을 권한다. 고정 응답으로 검증한다.
         JsonNode review = body(mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk()));
         assertThat(review.get("analysis").get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(review.get("analysis").get("source").asString()).isEqualTo("MOCK");
+        assertThat(review.get("analysis").get("source").asString()).isEqualTo("LIVE");
         assertThat(review.get("analysis").get("nextAction").asString()).isEqualTo("REQUEST_MORE_EVIDENCE");
         assertThat(review.get("analysis").get("result").get("evidence_quality").size()).isEqualTo(2);
         assertThat(review.get("analysis").get("result").get("missing_evidence").get(0).get("type").asString())
@@ -131,7 +131,7 @@ class ReportFlowTest {
         assertThat(ids(analysis.get("comparedObservationIds"))).containsExactly(initialObservationId);
         assertThat(analysis.get("nextAction").asString()).isEqualTo("CREATE_SUPPLEMENT_DRAFT");
         assertThat(analysis.get("result").get("comparability").asString()).isEqualTo("SAME");
-        assertThat(analysis.get("result").get("area_change").get("is_official").asBoolean()).isFalse();
+        assertThat(analysis.get("result").get("area_changes").get(0).get("is_official").asBoolean()).isFalse();
         assertThat(ids(analysis.get("evidenceIds"))).containsExactly(photo1, photo2, photo3, photo4, photo5);
         assertThat(analysis.get("result").get("supplement_recommended").asBoolean()).isTrue();
         JsonNode analysisAgain = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze")));
@@ -170,6 +170,45 @@ class ReportFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.report.status").value("SUBMITTED"))
                 .andExpect(jsonPath("$.report.supplementUnavailableReason").value("과수원 출입이 통제되어 촬영할 수 없음"));
+    }
+
+    @Test
+    void 사진_초안은_면적을_모르는_채로_제출하고_공무원_목록에_표시한다() throws Exception {
+        clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
+        long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
+        long photoId = upload("photo-draft.jpg", null, null);
+        String createBody = """
+                {"disasterEventId": %d, "farmerId": "photo-draft-farmer",
+                 "location": "서귀포시 남원읍 가상 농지", "region": "남원읍", "cropType": "노지감귤",
+                 "observedAt": "2026-12-07T09:00:00+09:00", "evidenceIds": [%d]}""".formatted(disasterId, photoId);
+        JsonNode created = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
+                .content(createBody)).andExpect(status().isCreated()));
+        long reportId = created.path("report").path("id").asLong();
+        assertThat(created.path("report").path("status").asString()).isEqualTo("DRAFT");
+        assertThat(created.path("missingFields").size()).isZero();
+
+        var reportUrl = "/api/reports/" + reportId;
+        mvc.perform(post(reportUrl + "/review"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.analysis.source").value("LIVE"))
+                .andExpect(jsonPath("$.analysis.result.observed_damage[0].source").value("AI_PHOTO"));
+        assertThat(officialListContains(reportId)).isFalse();
+
+        JsonNode submitted = body(mvc.perform(post(reportUrl + "/submit")).andExpect(status().isOk()));
+        assertThat(submitted.path("report").path("status").asString()).isEqualTo("SUBMITTED");
+        assertThat(submitted.path("report").path("initialDamageAreaM2").isNull()).isTrue();
+        assertThat(submitted.path("report").path("cultivationAreaM2").isNull()).isTrue();
+        assertThat(submitted.path("initialObservation").path("description").isNull()).isTrue();
+        assertThat(submitted.path("latestReview").path("result").path("observed_damage").size()).isPositive();
+        assertThat(officialListContains(reportId)).isTrue();
+    }
+
+    private boolean officialListContains(long reportId) throws Exception {
+        JsonNode reports = body(mvc.perform(get("/api/reports")).andExpect(status().isOk()));
+        for (JsonNode report : reports) {
+            if (report.path("id").asLong() == reportId) return true;
+        }
+        return false;
     }
 
     @Test

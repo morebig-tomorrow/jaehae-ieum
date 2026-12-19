@@ -20,10 +20,18 @@ public final class ReportRules {
         if (isBlank(report.getLocation())) missing.add("location");
         if (isBlank(report.getRegion())) missing.add("region");
         if (isBlank(report.getCropType())) missing.add("cropType");
-        if (report.getCultivationAreaM2() == null) missing.add("cultivationAreaM2");
-        if (report.getInitialDamageAreaM2() == null) missing.add("initialDamageAreaM2");
         if (initial == null || initial.getObservedAt() == null) missing.add("observedAt");
         return missing;
+    }
+
+    public static void validateDamageItems(List<DamageItem> items) {
+        var numbers = new java.util.HashSet<Integer>();
+        for (DamageItem item : items) {
+            if (!numbers.add(item.itemNo())) {
+                throw ApiException.badRequest("DUPLICATE_DAMAGE_ITEM", "피해 항목 번호는 중복될 수 없습니다.");
+            }
+            validateAreas(item.totalAreaM2(), item.reportedQuantity() == null ? null : item.reportedQuantity().squareMetres());
+        }
     }
 
     /** 면적은 음수일 수 없고, 피해 면적은 경작 면적을 넘을 수 없다. 값이 없으면 검사하지 않는다. */
