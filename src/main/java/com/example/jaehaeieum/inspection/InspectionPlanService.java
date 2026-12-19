@@ -14,6 +14,7 @@ import com.example.jaehaeieum.observation.TimelineService;
 import com.example.jaehaeieum.observation.dto.TimelineResponse;
 import com.example.jaehaeieum.report.ReportSubmittedEvent;
 import com.example.jaehaeieum.report.ReportStatus;
+import com.example.jaehaeieum.report.dto.ReportResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -113,7 +114,9 @@ public class InspectionPlanService {
             result = call.result();
             Set<String> itemIds = result.path("checklist").valueStream()
                     .map(item -> item.path("item_id").asString("")).collect(Collectors.toSet());
-            if (!itemIds.containsAll(Set.of("C-01", "C-02", "C-03", "C-04"))) {
+            if (!result.path("checklist").isArray() || itemIds.size() != result.path("checklist").size()
+                    || !itemIds.containsAll(Set.of("C-01", "C-02", "C-04"))
+                    || !hasMeasurements(result.path("checklist"), timeline.report())) {
                 throw new AiCallException("조사 계획의 공통 확인 항목이 누락되었습니다.");
             }
             Set<String> availableEvidence = request.path("observations").valueStream()
@@ -126,7 +129,7 @@ public class InspectionPlanService {
             minutes(result);
             source = call.source();
         } catch (AiCallException | UncheckedIOException exception) {
-            result = manualPlan();
+            result = manualPlan(timeline.report());
             error = exception.getMessage();
         }
         JsonNode planResult = result;
@@ -174,7 +177,22 @@ public class InspectionPlanService {
         };
     }
 
-    private ObjectNode manualPlan() {
+    private static String measurementId(int itemNo) {
+        return "C-03-%02d".formatted(itemNo);
+    }
+
+    private boolean hasMeasurements(JsonNode checklist, ReportResponse report) {
+        if (report.damageItems().isEmpty()) {
+            return checklist.valueStream().anyMatch(item -> "C-03".equals(item.path("item_id").asString())
+                    && "MEASUREMENT".equals(item.path("input_type").asString()));
+        }
+        return report.damageItems().stream().allMatch(damage -> checklist.valueStream()
+                .anyMatch(item -> measurementId(damage.itemNo()).equals(item.path("item_id").asString())
+                        && item.path("damage_item_no").asInt() == damage.itemNo()
+                        && "MEASUREMENT".equals(item.path("input_type").asString())));
+    }
+
+    private ObjectNode manualPlan(ReportResponse report) {
         ObjectNode result = mapper.createObjectNode();
         result.put("history_summary", "담당자가 신고 및 관찰 이력을 확인해야 합니다.");
         result.put("complexity", "MEDIUM");
@@ -183,7 +201,15 @@ public class InspectionPlanService {
         var checklist = result.putArray("checklist");
         checklist.addObject().put("item_id", "C-01").put("label", "농지·작물 일치").put("input_type", "MATCH");
         checklist.addObject().put("item_id", "C-02").put("label", "재해 관련성").put("input_type", "MATCH");
-        checklist.addObject().put("item_id", "C-03").put("label", "실제 피해 면적 측정").put("input_type", "MEASUREMENT_M2");
+        if (report.damageItems().isEmpty()) {
+            checklist.addObject().put("item_id", "C-03").put("label", "실제 피해물량 측정")
+                    .put("input_type", "MEASUREMENT");
+        }
+        for (var item : report.damageItems()) {
+            checklist.addObject().put("item_id", measurementId(item.itemNo()))
+                    .put("label", item.facilityName() + " 피해물량 측정")
+                    .put("input_type", "MEASUREMENT").put("damage_item_no", item.itemNo());
+        }
         checklist.addObject().put("item_id", "C-04").put("label", "현장 사진").put("input_type", "PHOTO");
         return result;
     }

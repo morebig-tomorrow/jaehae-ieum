@@ -28,6 +28,9 @@ public class Inspection {
     @Column(precision = 12, scale = 2)
     BigDecimal inspectedDamageAreaM2;
 
+    @Column(columnDefinition = "text")
+    String itemResults;
+
     long throughObservationId;
 
     @ElementCollection
