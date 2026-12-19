@@ -35,6 +35,7 @@ src/main/java/com/example/jaehaeieum/
 ├── observation/   # A  최초·추가 관찰, 피해 타임라인
 ├── evidence/      # A  사진 업로드, 메타데이터
 ├── analysis/      # A  AI 신고 검토 결과와 이력
+├── farmer/        # A  신고자 프로필과 등록 농지(밭 이름). 로그인 없는 시연용
 ├── supplement/    # B  저장된 보완 요청의 검토 상태와 기록
 ├── allocation/    # B  조사팀, 가용 시간, 배정 제약과 승인
 ├── inspection/    # B  조사 계획, 체크리스트, 현장 측정값
@@ -74,6 +75,8 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 | Observation | id, reportId, observationType(INITIAL / FOLLOW_UP), observedAt, submittedAt, description, symptoms(증상 목록), estimatedDamageAreaM2, afterDeadline | A |
 | MonitoringCheckpoint | id, reportId, dayNumber, dueDate, tasks, observationId(기록되면 연결) | A |
 | Evidence | id, observationId 또는 현장조사 참조, storageKey, originalFilename, contentType, capturedAt, uploadedAt, source(FARMER / INSPECTOR), subject(촬영 대상, AI 계약의 PhotoSubject), replacedAt(nullable, 초안에서 새 사진으로 대체한 시각) | A (조사 사진은 B 협의) |
+| FarmerProfile | farmerId(PK, 시연용 식별자), name, phone, birthDate, verified, bankName, accountNumber, 동의 여부 4개, completedAt, updatedAt. 시연에는 가상 값만 쓴다 | A |
+| FarmerFarmland | seq, farmerId, parcelId, name(사용자가 정한 농지 이름), address, region, cropType, cultivationAreaM2, sortOrder. 프로필 저장 때 목록 전체를 다시 쓴다 | A |
 | AIAnalysis | id, reportId, observationId, agentType, status, source(LIVE), nextAction, result, errorMessage, evidenceIds, comparedObservationIds, createdAt, completedAt | A·B 공통 계약, A 관리 |
 | SupplementRequest | id, reportId, observationId, document, reviewStatus | B |
 | Team | id, availableMinutes, permittedRegions | B |
@@ -86,6 +89,7 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 
 ```text
 DisasterEvent 1 ── N Report
+FarmerProfile 1 ── N FarmerFarmland
 Report        1 ── N Observation
 Report        1 ── N MonitoringCheckpoint
 Observation   1 ── N Evidence
@@ -172,6 +176,10 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /reports | 신고 초안과 초기 관찰 생성. 선택 입력 `latitude`·`longitude`(농지 좌표, 한쪽만 보내면 400 `INVALID_COORDINATES`). `Idempotency-Key` 헤더 지원 | A | 구현 |
 | GET | /reports/{id} | 신고 상세(최초 관찰, 사진, 최근 AI 검토, 빠진 필수 입력) | A | 구현 |
 | GET | /farmers/{farmerId}/reports | 농민 화면의 내 신고 목록(초안 포함, 최신순). 관리자 목록과 별개 | A | 구현 |
+| GET | /farmers/{farmerId}/profile | 신고자 프로필과 등록 농지(밭 이름 포함) 조회. 미등록이면 404 | A | 구현 |
+| PUT | /farmers/{farmerId}/profile | 신고자 프로필 및 등록 농지 목록 전체 저장·갱신 | A | 구현 |
+| PATCH | /farmers/{farmerId}/profile/farmlands/{parcelId} | 등록 농지 이름 변경(1~30자, 아니면 400 `INVALID_FARMLAND_NAME`) | A | 구현 |
+| DELETE | /farmers/{farmerId}/profile | 신고자 프로필 및 등록 농지 초기화(시연 재시작) | A | 구현 |
 | PATCH | /reports/{id} | 제출 전 초안 수정. 좌표 없이 `location` 만 바꾸면 이전 좌표를 지운다. `replacedEvidenceIds` 로 사진 대체. 확정 후에는 409 | A | 구현 |
 | POST | /reports/{id}/review | 신고서·사진 AI 검토. 재검토도 같은 API. 입력이 같으면 이전 결과 반환 | A | 구현 |
 | POST | /reports/{id}/submit | 최초 신고 확정, 업무 번호 부여, 기본 재관찰 일정 등록. 사진이 없으면 보완 불가 사유 필수 | A | 구현 |
