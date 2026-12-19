@@ -2,7 +2,7 @@ package com.example.jaehaeieum.inspection;
 
 import java.io.UncheckedIOException;
 import java.time.temporal.ChronoUnit;
-import java.util.Optional;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -12,9 +12,12 @@ import com.example.jaehaeieum.disaster.DisasterEventService;
 import com.example.jaehaeieum.global.ApiException;
 import com.example.jaehaeieum.observation.TimelineService;
 import com.example.jaehaeieum.observation.dto.TimelineResponse;
+import com.example.jaehaeieum.report.DamageItem;
+import com.example.jaehaeieum.report.ReportService;
 import com.example.jaehaeieum.report.ReportSubmittedEvent;
 import com.example.jaehaeieum.report.ReportStatus;
 import com.example.jaehaeieum.report.dto.ReportResponse;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -26,10 +29,13 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@EnableConfigurationProperties(InspectionTime.class)
 public class InspectionPlanService {
     private final InspectionPlanRepository plans;
     private final TimelineService timelines;
     private final InspectionService inspections;
+    private final ReportService reports;
+    private final InspectionTime time;
     private final DisasterEventService disasters;
     private final InspectionCaseInput inputs;
     private final AiClient ai;
@@ -37,11 +43,13 @@ public class InspectionPlanService {
     private final TransactionTemplate writes;
 
     public InspectionPlanService(InspectionPlanRepository plans, TimelineService timelines,
-            InspectionService inspections, DisasterEventService disasters, InspectionCaseInput inputs, AiClient ai, ObjectMapper mapper,
-            PlatformTransactionManager transactions) {
+            InspectionService inspections, ReportService reports, InspectionTime time, DisasterEventService disasters,
+            InspectionCaseInput inputs, AiClient ai, ObjectMapper mapper, PlatformTransactionManager transactions) {
         this.plans = plans;
         this.timelines = timelines;
         this.inspections = inspections;
+        this.reports = reports;
+        this.time = time;
         this.disasters = disasters;
         this.inputs = inputs;
         this.ai = ai;
@@ -68,9 +76,16 @@ public class InspectionPlanService {
                 .orElseThrow(() -> ApiException.notFound("조사 계획", reportId)), timeline);
     }
 
-    public Optional<Integer> findEstimatedMinutes(Long reportId) {
-        return plans.findById(reportId).map(plan -> plan.adjustedMinutes == null
-                ? plan.estimatedMinutes : plan.adjustedMinutes);
+    /** 배치에 쓰는 예상 조사 시간. 조사 계획이 없으면 복잡도 MEDIUM으로 본다. */
+    public int estimatedMinutes(Long reportId) {
+        return estimatedMinutes(plans.findById(reportId).orElse(null), reports.get(reportId).getDamageItems());
+    }
+
+    private int estimatedMinutes(InspectionPlan plan, List<DamageItem> items) {
+        if (plan != null && plan.adjustedMinutes != null) {
+            return plan.adjustedMinutes;
+        }
+        return (plan == null ? InspectionTime.DEFAULT_BASE_MINUTES : plan.baseMinutes) + time.extraMinutes(items);
     }
 
     @Transactional
@@ -138,7 +153,7 @@ public class InspectionPlanService {
             if (row.result == null || row.throughObservationId <= latestObservation) {
                 row.throughObservationId = latestObservation;
                 row.result = planResult.toString();
-                row.estimatedMinutes = minutes(planResult);
+                row.baseMinutes = minutes(planResult);
                 row.source = planSource;
                 row.analysisError = planError;
             }
@@ -152,7 +167,7 @@ public class InspectionPlanService {
         boolean afterDeadline = timeline.entries().stream().anyMatch(entry -> entry.observation().afterDeadline());
         boolean reviewRequired = inspections.throughObservationId(plan.reportId).stream()
                 .anyMatch(id -> id < latestObservation(timeline));
-        return new Response(plan.reportId, plan.adjustedMinutes == null ? plan.estimatedMinutes : plan.adjustedMinutes,
+        return new Response(plan.reportId, estimatedMinutes(plan, timeline.report().damageItems()),
                 changed, afterDeadline, reviewRequired,
                 mapper.readTree(plan.result), plan.source, plan.analysisError);
     }
@@ -166,6 +181,7 @@ public class InspectionPlanService {
                 .anyMatch(id -> !allowed.contains(id.asString("")));
     }
 
+    /** 복잡도별 기본 시간. 면적에 따른 추가 시간은 InspectionTime이 더한다. */
     private int minutes(JsonNode result) {
         return switch (result.path("complexity").asString("")) {
             case "LOW" -> 30;
@@ -194,7 +210,6 @@ public class InspectionPlanService {
         ObjectNode result = mapper.createObjectNode();
         result.put("history_summary", "담당자가 신고 및 관찰 이력을 확인해야 합니다.");
         result.put("complexity", "MEDIUM");
-        result.put("estimated_minutes", 60);
         result.putArray("priority_reasons");
         var checklist = result.putArray("checklist");
         checklist.addObject().put("item_id", "C-01").put("label", "농지·작물 일치").put("input_type", "MATCH");

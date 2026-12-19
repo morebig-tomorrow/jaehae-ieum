@@ -70,14 +70,14 @@ A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_C
 | 객체 | 필수 데이터 | 담당 |
 |---|---|---|
 | DisasterEvent | id, disasterType, name, occurredAt, reportingDeadline | A |
-| Report | id, reportNumber(확정 때 부여), disasterEventId, farmerId, location, region(권역), cropType, cultivationAreaM2, initialDamageAreaM2, reportedAt, status, monitoringStatus, supplementUnavailableReason(nullable, 보완 불가 사유) | A |
+| Report | id, reportNumber(확정 때 부여), disasterEventId, farmerId, location, latitude·longitude(nullable, 농지 좌표 WGS84. 동선 계산용이라 API 응답과 AI 요청에는 싣지 않는다), region(권역), cropType, cultivationAreaM2, initialDamageAreaM2, reportedAt, status, monitoringStatus, supplementUnavailableReason(nullable, 보완 불가 사유) | A |
 | Observation | id, reportId, observationType(INITIAL / FOLLOW_UP), observedAt, submittedAt, description, symptoms(증상 목록), estimatedDamageAreaM2, afterDeadline | A |
 | MonitoringCheckpoint | id, reportId, dayNumber, dueDate, tasks, observationId(기록되면 연결) | A |
 | Evidence | id, observationId 또는 현장조사 참조, storageKey, originalFilename, contentType, capturedAt, uploadedAt, source(FARMER / INSPECTOR), subject(촬영 대상, AI 계약의 PhotoSubject), replacedAt(nullable, 초안에서 새 사진으로 대체한 시각) | A (조사 사진은 B 협의) |
 | AIAnalysis | id, reportId, observationId, agentType, status, source(LIVE), nextAction, result, errorMessage, evidenceIds, comparedObservationIds, createdAt, completedAt | A·B 공통 계약, A 관리 |
 | SupplementRequest | id, reportId, observationId, document, reviewStatus | B |
 | Team | id, availableMinutes, permittedRegions | B |
-| Assignment | id, teamId, reportId, estimatedMinutes, visitOrder, status | B |
+| Assignment | id, teamId, reportId, estimatedMinutes(조사 시간), travelMinutes(직전 방문지에서 오는 시간, 그날 첫 방문은 0), visitOrder, status | B |
 | Inspection | id, reportId, checklistResults, itemResults(항목별 실측량), inspectedDamageAreaM2(기존 면적), evidenceIds, notes | B |
 | FruitCount | id, reportId, damageItemNo(nullable), zoneNo, treeNo, growthStage, 앞·뒤·바닥 사진 ID, status, nextAction, suggestion(AI 제안값 원문), source, errorMessage, confirmedFallenCount·confirmedAttachedCount·confirmedAt(조사자 확정값, 확정 전 null), createdAt | B |
 | Document | id, inspectionId, reportId, version, content, createdAt | B |
@@ -157,7 +157,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
    - 조사 중에 표본 나무의 낙과·착과 수를 사진으로 세려면 `POST /reports/{id}/fruit-counts` 로 제안값을 받고 `PATCH /reports/{id}/fruit-counts/{countId}` 로 조사자 확정값을 저장한다. 아래 과실 카운트 섹션을 따른다.
 4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정하고 `POST /reports/{id}/documents/{documentId}/confirm`으로 최신 버전을 확인한다.
 
-신고 확정 이벤트로 초기 계획을 만든다. AI 호출 실패 시 공통 점검 항목 4개와 MEDIUM 가정값(60분)을 저장하고 실패 사유를 표시한다. 계획 생성에 반영한 마지막 관찰과 현재 기록을 비교해 추가 자료가 있으면 변경 필요를 보여준다. 조사 이후 제출된 자료는 계획을 갱신한 뒤에도 재검토 필요로 유지된다.
+신고 확정 이벤트로 초기 계획을 만든다. AI 호출 실패 시 공통 점검 항목 4개와 복잡도 MEDIUM(기본 60분)을 저장하고 실패 사유를 표시한다. 계획 생성에 반영한 마지막 관찰과 현재 기록을 비교해 추가 자료가 있으면 변경 필요를 보여준다. 조사 이후 제출된 자료는 계획을 갱신한 뒤에도 재검토 필요로 유지된다.
 
 현장조사 결과에 `inspectorName`, `inspectedAt`, `checklistResults`, `inspectedDamageAreaM2`, `evidenceIds`, `notes`, `damageScopeNote`, `relevanceNote`를 쓴다. 미측정 면적은 null로 저장한다. 현장 사진은 공통 업로드에서 받은 `INSPECTOR` 사진 ID로 연결하고 한 장을 여러 조사에 재사용하지 않는다.
 
@@ -169,10 +169,10 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 | Method | Path | 설명 | 담당 | 구현 |
 |---|---|---|---|---|
-| POST | /reports | 신고 초안과 초기 관찰 생성. `Idempotency-Key` 헤더 지원 | A | 구현 |
+| POST | /reports | 신고 초안과 초기 관찰 생성. 선택 입력 `latitude`·`longitude`(농지 좌표, 한쪽만 보내면 400 `INVALID_COORDINATES`). `Idempotency-Key` 헤더 지원 | A | 구현 |
 | GET | /reports/{id} | 신고 상세(최초 관찰, 사진, 최근 AI 검토, 빠진 필수 입력) | A | 구현 |
 | GET | /farmers/{farmerId}/reports | 농민 화면의 내 신고 목록(초안 포함, 최신순). 관리자 목록과 별개 | A | 구현 |
-| PATCH | /reports/{id} | 제출 전 초안 수정. `replacedEvidenceIds` 로 사진 대체. 확정 후에는 409 | A | 구현 |
+| PATCH | /reports/{id} | 제출 전 초안 수정. 좌표 없이 `location` 만 바꾸면 이전 좌표를 지운다. `replacedEvidenceIds` 로 사진 대체. 확정 후에는 409 | A | 구현 |
 | POST | /reports/{id}/review | 신고서·사진 AI 검토. 재검토도 같은 API. 입력이 같으면 이전 결과 반환 | A | 구현 |
 | POST | /reports/{id}/submit | 최초 신고 확정, 업무 번호 부여, 기본 재관찰 일정 등록. 사진이 없으면 보완 불가 사유 필수 | A | 구현 |
 | POST | /evidences | 사진 업로드(multipart: file, capturedAt, source, subject), 식별자 반환. JPEG·PNG만 받는다. `Idempotency-Key` 지원 | A | 구현 |
@@ -228,10 +228,14 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 ### 조사팀 배치 동작
 
-- 배치안은 시연 시계 기준 당일의 미배정 `SUBMITTED` 사건을 대상으로 한다. 관리자가 긴급으로 승인한 사건 ID를 생성 요청의 `urgentReportIds`로 전달한다. 긴급 건부터 처리하고, 같은 우선순위에서는 신고 시각이 빠른 건을 먼저 배정한다.
-- 팀의 허용 권역과 당일 확정 건에 사용한 시간을 반영한다. 같은 권역을 이미 방문하는 팀을 우선하며, 방문 순서와 예상 소요 시간, 미배정 ID를 결과에 담는다. 조사 계획 서비스에서 예상 시간을 가져오며, 계획에 예상 시간이 없을 때는 가정값 60분을 쓴다.
-- 승인 시 같은 트랜잭션에서 가용 시간과 권역을 다시 확인하고 각 사건을 `ASSIGNED`로 전이한다. 제안 후 새 관찰 또는 예상 시간 변경이 감지된 배치안은 `ALLOCATION_REPLAN_REQUIRED` 오류로 돌려준다.
-- 새 관찰 이벤트는 기존 확정 배정을 보존하면서 `changeObservationId`와 기한 후 자료 표시를 기록한다. 데모 데이터 설정이 켜지고 팀 테이블이 비어 있으면 가상 팀 여섯 개를 등록한다.
+- 배치안은 시연 시계 기준 당일의 미배정 `SUBMITTED` 사건을 대상으로 한다. 관리자가 긴급으로 승인한 사건 ID를 생성 요청의 `urgentReportIds`로 전달한다.
+- 팀이 하루에 쓰는 시간은 조사 시간의 합과 농가 사이 이동 시간의 합이다. 그날 이미 확정한 방문도 포함한다.
+  - 조사 시간(`estimatedMinutes`) = 복잡도별 기본 시간(LOW 30분, MEDIUM 60분, HIGH 90분) + 신고 총면적별 추가 시간(3,000㎡ 미만 0분, 10,000㎡ 미만 15분, 그 이상 30분). 담당자가 조정한 시간(`adjustedMinutes`)이 있으면 그 값만 쓴다. 조사 계획이 없으면 MEDIUM으로 본다. AI가 준 `estimated_minutes` 는 쓰지 않는다.
+  - 이동 시간(`travelMinutes`) = 농지 좌표의 직선거리 ÷ 평균 속도(30km/h), 분 단위 올림. 실제 도로 시간이 아닌 가정값이다. 한쪽이라도 좌표를 모르면 15분으로 본다. 출발지를 정하지 않아 그날 첫 방문지까지의 이동은 0분이다.
+- 긴급 건을 먼저, 갈 수 있는 팀 가운데 가장 가까운 팀에 넣는다. 그다음 팀마다 마지막 방문지에서 가장 가까운 농가를 남은 시간 안에서 이어 붙인다(그리디). 거리가 같으면 신고 시각이 빠른 건이 먼저이고, 빈 팀의 첫 방문지는 가장 오래 기다린 건이다. 허용 권역이 적은 팀부터 채운다.
+- 허용 권역이 아니거나 시간이 모자란 건은 `unassignedReportIds` 에 남긴다. `visitOrder` 는 실제 이동 순서다.
+- 승인 시 같은 트랜잭션에서 이동 시간을 다시 계산해 가용 시간과 권역을 확인하고 각 사건을 `ASSIGNED`로 전이한다. 제안 후 새 관찰, 예상 시간이나 이동 시간 변경이 감지된 배치안은 `ALLOCATION_REPLAN_REQUIRED` 오류로 돌려준다.
+- 새 관찰 이벤트는 기존 확정 배정을 보존하면서 `changeObservationId`와 기한 후 자료 표시를 기록한다. 데모 데이터 설정이 켜지고 팀 테이블이 비어 있으면 가상 팀 여섯 개(팀당 480분, 조사와 이동을 합친 8시간 가정)를 등록한다. 이동 시간을 계산하기 전에 만든 360분짜리 가상 팀은 시작할 때 480분으로 바꾼다.
 
 ### 과실 카운트
 
@@ -265,7 +269,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
 | POST /ai/review | 신고서 AI 검토, 재검토 / P0 | `report`, `observation`(최초 관찰, 현재 사진 전부), `required_subjects` | photos[](사진별 status SUITABLE / RETAKE, issues[], message, findings[], reused), observed_damage[], consistency, satisfied_evidence[], missing_evidence[], guidance[], farmer_message, review_items[] | RETAKE_PHOTOS / REQUEST_MORE_EVIDENCE / READY_TO_SUBMIT |
-| POST /ai/plan | 최초 신고 확정 / P0 | `report`, `observations[]`(최초 관찰만), `review_result`, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes, priority_reasons[] | READY_FOR_ALLOCATION |
+| POST /ai/plan | 최초 신고 확정 / P0 | `report`, `observations[]`(최초 관찰만), `review_result`, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes(참고용, 백엔드는 쓰지 않는다), priority_reasons[] | READY_FOR_ALLOCATION |
 | POST /ai/document | 현장조사 완료 / P0 | `document_type=INSPECTION_REGISTER`, `report`, `observations[]`(최초 관찰만), `inspection` | 의견 문장, 미확인 항목, 근거 ID만. 아래 문서 필드 매핑 섹션 참고 | AWAIT_OFFICER_REVIEW |
 | POST /ai/fruit-count | 현장조사 표본 나무 촬영 / P1, AI 쪽 구현 전 | `count_id`, `report_id`, `damage_item_no`, `sample`(zone_no, tree_no), `facility_name`, `growth_stage`, `photos[]`(앞·뒤·바닥 세 장) | photos[](사진별 status, 개수, occlusion), fallen_count, attached_count, fallen_rate, counter(engine, version), notes[] | CONFIRM_MEASUREMENT / RETAKE_PHOTOS |
 

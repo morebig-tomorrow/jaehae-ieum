@@ -101,6 +101,7 @@ class AiContractTest {
         long photo = upload(SUITABLE, "CLOSE_UP", 4);
         JsonNode created = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON).content("""
                 {"disasterEventId": %d, "farmerId": "farmer-secret", "location": "서귀포시 남원읍 가상리 7",
+                 "latitude": 33.28123, "longitude": 126.70456,
                  "region": "남원읍", "damageItems": [
                     {"itemNo": 1, "facilityName": "노지감귤", "totalAreaM2": 3300,
                      "reportedQuantity": {"value": 1000, "unit": "㎡"}},
@@ -141,7 +142,8 @@ class AiContractTest {
         assertThat(report.path("damage_items").path(1).path("item_no").asInt()).isEqualTo(4);
         assertThat(report.path("damage_items").path(1).path("reported_quantity").path("unit").asString())
                 .isEqualTo("주");
-        assertThat(reviewRequest.toString()).doesNotContain("farmer-secret");
+        // 주소와 좌표는 보내지 않는다.
+        assertThat(reviewRequest.toString()).doesNotContain("farmer-secret", "33.28123", "126.70456", "latitude");
         JsonNode observation = reviewRequest.get("observation");
         assertThat(observation.get("observation_id").isString()).isTrue();
         assertThat(observation.has("estimated_damage_area_m2")).isFalse();

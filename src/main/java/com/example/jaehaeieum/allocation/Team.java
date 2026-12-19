@@ -37,6 +37,10 @@ class Team {
         this.permittedRegions = Set.copyOf(permittedRegions);
     }
 
+    void changeAvailableMinutes(int minutes) {
+        availableMinutes = minutes;
+    }
+
     Summary summary() {
         return new Summary(id, name, availableMinutes, permittedRegions.stream().sorted().toList());
     }

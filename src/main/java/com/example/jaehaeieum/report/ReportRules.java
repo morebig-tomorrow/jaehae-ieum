@@ -47,6 +47,12 @@ public final class ReportRules {
         }
     }
 
+    public static void validateCoordinates(Double latitude, Double longitude) {
+        if (latitude == null || longitude == null) {
+            throw ApiException.badRequest("INVALID_COORDINATES", "위도와 경도를 함께 보내 주세요.");
+        }
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }

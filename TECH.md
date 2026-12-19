@@ -36,7 +36,7 @@ MVP에는 다음을 넣지 않는다.
 - 별도 마이크로서비스, 별도 Agent 서버
 - 과도한 추상화나 새 프레임워크
 - 복잡한 Agent orchestration (LangGraph는 핵심 흐름이 연결된 뒤에만 선택 적용)
-- 모델 학습, RAG, 실제 알림 발송, 좌표 기반 경로 최적화
+- 모델 학습, RAG, 실제 알림 발송, 지도 API와 도로 기반 경로 최적화(배치는 좌표 직선거리 그리디로 계산한다)
 
 ## 2. 개발 환경
 
@@ -98,7 +98,11 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 | `jaehae.ai.timeout` | - | `100s` | AI 호출 하나의 최대 대기 시간. AI 쪽 Agent 제한(90초)보다 길게 둔다 |
 | `jaehae.storage.local-dir` | `JAEHAE_STORAGE_DIR` | `./data/uploads` | 사진 저장 위치. 저장소에 넣지 않는다(`.gitignore`) |
 | `jaehae.demo.seed-data` | - | `true` | 비어 있는 DB에 가상 재해 사건(2026-12-06 우박) 등록 |
-| `jaehae.demo.seed-reports` | `JAEHAE_DEMO_SEED_REPORTS` | `true` | 조사팀 배치 시연용 가상 신고 35건을 확정 상태로 등록. 시연 농민 신고와 합쳐 남원읍 18, 성산읍 12, 표선면 6건. 업무 번호는 0002부터 쓰고 0001은 시연 농민 몫으로 비워 둔다. 조사 계획 이벤트를 내지 않아 AI를 부르지 않고 배치는 기본 60분으로 계산된다. 접수 순서를 표선면, 성산읍, 남원읍으로 두어 배치 규칙이 36건을 팀 6개에 모두 넣는다(균등 배치 비교안은 30건). 테스트에서는 끈다 |
+| `jaehae.demo.seed-reports` | `JAEHAE_DEMO_SEED_REPORTS` | `true` | 조사팀 배치 시연용 가상 신고 35건을 확정 상태로 등록. 시연 농민 신고와 합쳐 남원읍 18, 성산읍 12, 표선면 6건. 업무 번호는 0002부터 쓰고 0001은 시연 농민 몫으로 비워 둔다. 조사 계획 이벤트를 내지 않아 AI를 부르지 않고 배치는 기본 60분에 면적별 추가 시간을 더해 계산된다. 리의 대략적 위치로 만든 가상 좌표가 들어 있으며, 좌표 없이 등록된 기존 가상 신고에는 시작할 때 채운다. 배치 규칙이 36건을 팀 6개(팀당 480분)에 모두 넣는다. 테스트에서는 끈다 |
+| `jaehae.inspection.area-tiers` | - | 3,000㎡ 미만 0분, 10,000㎡ 미만 15분 | 예상 조사 시간에 더하는 총면적별 추가 시간. 작은 면적부터 적는다 |
+| `jaehae.inspection.max-area-extra-minutes` | - | `30` | 마지막 구간 이상일 때 더하는 시간(분) |
+| `jaehae.allocation.average-speed-kmh` | - | `30` | 농가 사이 이동 시간을 계산하는 평균 속도. 직선거리 기준 가정값 |
+| `jaehae.allocation.unknown-travel-minutes` | - | `15` | 좌표를 모르는 농가가 낀 이동 시간(분) 가정값 |
 | `jaehae.demo.clock-start` | - | `2026-12-07T09:00:00+09:00` | 시연 시계 시작 시각. 비우면 실제 현재 시각 |
 
 - DB 접속은 로컬에서는 compose가, 배포에서는 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` 로 넣는다.

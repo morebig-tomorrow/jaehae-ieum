@@ -12,6 +12,8 @@ interface TeamRepository extends JpaRepository<Team, Long> {
 
     List<Team> findAllByOrderById();
 
+    List<Team> findByNameStartingWithAndAvailableMinutes(String prefix, int availableMinutes);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Team t order by t.id")
     List<Team> lockTeams();
