@@ -11,6 +11,8 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
 
     long countByReportNumberStartingWith(String prefix);
 
+    boolean existsByReportNumber(String reportNumber);
+
     List<Report> findAllByOrderByIdDesc();
 
     List<Report> findByStatusOrderByIdDesc(ReportStatus status);

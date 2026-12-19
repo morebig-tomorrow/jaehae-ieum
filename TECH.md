@@ -99,6 +99,7 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 | `jaehae.ai.timeout` | - | `100s` | AI 호출 하나의 최대 대기 시간. AI 쪽 Agent 제한(90초)보다 길게 둔다 |
 | `jaehae.storage.local-dir` | `JAEHAE_STORAGE_DIR` | `./data/uploads` | 사진 저장 위치. 저장소에 넣지 않는다(`.gitignore`) |
 | `jaehae.demo.seed-data` | - | `true` | 비어 있는 DB에 가상 재해 사건(2026-12-06 우박) 등록 |
+| `jaehae.demo.seed-reports` | `JAEHAE_DEMO_SEED_REPORTS` | `true` | 조사팀 배치 시연용 가상 신고 35건을 확정 상태로 등록. 시연 농민 신고와 합쳐 남원읍 18, 성산읍 12, 표선면 6건. 업무 번호는 0002부터 쓰고 0001은 시연 농민 몫으로 비워 둔다. 조사 계획 이벤트를 내지 않아 AI를 부르지 않고 배치는 기본 60분으로 계산된다. 접수 순서를 표선면, 성산읍, 남원읍으로 두어 배치 규칙이 36건을 팀 6개에 모두 넣는다(균등 배치 비교안은 30건). 테스트에서는 끈다 |
 | `jaehae.demo.clock-start` | - | `2026-12-07T09:00:00+09:00` | 시연 시계 시작 시각. 비우면 실제 현재 시각 |
 
 - DB 접속은 로컬에서는 compose가, 배포에서는 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` 로 넣는다.

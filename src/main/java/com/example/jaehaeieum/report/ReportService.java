@@ -181,9 +181,40 @@ public class ReportService {
         return repository.findByFarmerIdOrderByIdDesc(farmerId).stream().map(ReportResponse::from).toList();
     }
 
+    /**
+     * 시연용 가상 신고를 확정 상태로 넣는다. 사진이 없으므로 보완 불가 사유를 남긴다.
+     * 업무 번호는 2번부터 비어 있는 번호를 써서 시연 농민의 첫 신고가 JEJU-2026-0001을 받게 둔다.
+     * 확정 이벤트를 내지 않으므로 AI 조사 계획을 만들지 않고, 배치는 기본 예상 시간으로 계산된다.
+     * 같은 Idempotency-Key로 다시 부르면 처음 만든 신고를 돌려준다.
+     */
+    @Transactional
+    public Report seedVirtual(VirtualReport seed) {
+        var existing = repository.findByIdempotencyKey(seed.idempotencyKey());
+        if (existing.isPresent()) return existing.get();
+        disasterEventService.get(seed.disasterEventId());
+        ReportRules.validateAreas(seed.cultivationAreaM2(), seed.initialDamageAreaM2());
+        Report report = new Report(seed.disasterEventId(), seed.farmerId(), seed.idempotencyKey(), seed.reportedAt());
+        report.updateDraft(seed.location(), seed.region(), seed.cropType(), seed.cultivationAreaM2(),
+                seed.initialDamageAreaM2(), VirtualReport.REASON);
+        report = repository.save(report);
+        Observation initial = observationService.createInitial(report.getId(), seed.reportedAt(), seed.description(),
+                seed.symptoms());
+        report.submit(nextReportNumber(seed.reportedAt(), 2), seed.reportedAt());
+        initial.markSubmitted(seed.reportedAt(), false);
+        return report;
+    }
+
     private String nextReportNumber(OffsetDateTime now) {
+        return nextReportNumber(now, 1);
+    }
+
+    /** start부터 아직 쓰지 않은 가장 작은 업무 번호. 가상 신고가 미리 차지한 번호는 건너뛴다. */
+    private String nextReportNumber(OffsetDateTime now, long start) {
         String prefix = "%s-%d-".formatted(NUMBER_PREFIX, now.getYear());
-        long next = repository.countByReportNumberStartingWith(prefix) + 1;
+        long next = start;
+        while (repository.existsByReportNumber(prefix + "%04d".formatted(next))) {
+            next++;
+        }
         return prefix + "%04d".formatted(next);
     }
 

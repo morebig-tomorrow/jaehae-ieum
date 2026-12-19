@@ -22,5 +22,7 @@ jaehae:
   demo:
     # 시연 데이터(가상 재해 사건)를 비어 있는 DB에 넣는다.
     seed-data: true
+    # 조사팀 배치 시연용 가상 신고 35건을 넣는다. 이미 넣은 신고는 다시 만들지 않는다.
+    seed-reports: ${JAEHAE_DEMO_SEED_REPORTS:true}
     # 시연 시계 시작 시각. 비우면 실제 현재 시각으로 시작한다.
     clock-start: 2026-12-07T09:00:00+09:00
