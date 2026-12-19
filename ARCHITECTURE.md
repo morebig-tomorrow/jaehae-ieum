@@ -184,14 +184,22 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | GET | /reports/{id}/supplements | 사건의 보완 요청·초안·검토 상태 조회 | B | 구현 |
 | PATCH | /supplements/{id} | `reviewStatus`를 ACCEPTED, DEFERRED, NEEDS_REVIEW 중 하나로 변경 | B | 구현 |
 | GET | /reports/{id}/inspection-plan | 최신 조사 계획 조회 | B | - |
-| GET | /teams | 조사팀 조회 | B | - |
-| POST | /allocations | 조사팀 배치안 생성 | B | - |
-| POST | /allocations/{id}/confirm | 배치 승인 | B | - |
+| GET | /teams | 조사팀과 권역·가용 시간 조회 | B | 구현 |
+| POST | /allocations | 배치안 생성. 선택 입력 `urgentReportIds`, `Idempotency-Key` 지원 | B | 구현 |
+| GET | /allocations/{id} | 배치안, 방문 순서, 미배정 사건, 변경 필요 표시 조회 | B | 구현 |
+| POST | /allocations/{id}/confirm | 배치 승인 및 Report 상태 전이. 재호출 시 승인 결과 반환 | B | 구현 |
 | POST | /reports/{id}/inspections | 현장조사 결과 등록 | B | - |
 | POST | /reports/{id}/documents | 조사대장 초안 생성 | B | - |
 | GET | /reports/{id}/documents | 조사대장과 버전 조회 | B | - |
 
 오류 응답은 RFC 9457 ProblemDetail(`status`, `title`, `detail`)에 업무 오류 코드 `code` 를 더한다. 예: `MISSING_FIELDS`, `INVALID_AREA`, `REPORT_ALREADY_SUBMITTED`, `EVIDENCE_OR_REASON_REQUIRED`, `NOTHING_TO_COMPARE`.
+
+### 조사팀 배치 동작
+
+- 배치안은 시연 시계 기준 당일의 미배정 `SUBMITTED` 사건을 대상으로 한다. 관리자가 긴급으로 승인한 사건 ID를 생성 요청의 `urgentReportIds`로 전달한다. 긴급 건부터 처리하고, 같은 우선순위에서는 신고 시각이 빠른 건을 먼저 배정한다.
+- 팀의 허용 권역과 당일 확정 건에 사용한 시간을 반영한다. 같은 권역을 이미 방문하는 팀을 우선하며, 방문 순서와 예상 소요 시간, 미배정 ID를 결과에 담는다. 계획에 예상 시간이 없을 때는 가정값 60분을 쓴다.
+- 승인 시 같은 트랜잭션에서 가용 시간과 권역을 다시 확인하고 각 사건을 `ASSIGNED`로 전이한다. 제안 후 새 관찰 또는 예상 시간 변경이 감지된 배치안은 `ALLOCATION_REPLAN_REQUIRED` 오류로 돌려준다.
+- 새 관찰 이벤트는 기존 확정 배정을 보존하면서 `changeObservationId`와 기한 후 자료 표시를 기록한다. 데모 데이터 설정이 켜지고 팀 테이블이 비어 있으면 가상 팀 여섯 개를 등록한다.
 
 ## 7. AI Service 계약
 
