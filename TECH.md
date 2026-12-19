@@ -97,7 +97,7 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 | `jaehae.ai.base-url` | `JAEHAE_AI_BASE_URL` | `http://localhost:8000` | AI Service 주소 |
 | `jaehae.ai.timeout` | - | `100s` | AI 호출 하나의 최대 대기 시간. AI 쪽 Agent 제한(90초)보다 길게 둔다 |
 | `jaehae.storage.local-dir` | `JAEHAE_STORAGE_DIR` | `./data/uploads` | 사진 저장 위치. 저장소에 넣지 않는다(`.gitignore`) |
-| `jaehae.demo.seed-data` | - | `true` | 비어 있는 DB에 가상 재해 사건(2026-12-06 우박) 등록 |
+| `jaehae.demo.seed-data` | - | `true` | 가상 재해 사건 4건(우박, 강풍, 한파 냉해, 기한이 끝난 집중호우)을 이름 기준으로 없는 것만 등록. 새 DB에서는 우박부터 등록 |
 | `jaehae.demo.seed-reports` | `JAEHAE_DEMO_SEED_REPORTS` | `true` | 조사팀 배치 시연용 가상 신고 35건을 확정 상태로 등록. 시연 농민 신고와 합쳐 남원읍 18, 성산읍 12, 표선면 6건. 업무 번호는 0002부터 쓰고 0001은 시연 농민 몫으로 비워 둔다. 조사 계획 이벤트를 내지 않아 AI를 부르지 않고 배치는 기본 60분에 면적별 추가 시간을 더해 계산된다. 리의 대략적 위치로 만든 가상 좌표가 들어 있으며, 좌표 없이 등록된 기존 가상 신고에는 시작할 때 채운다. 배치 규칙이 36건을 팀 6개(팀당 480분)에 모두 넣는다. 테스트에서는 끈다 |
 | `jaehae.inspection.area-tiers` | - | 3,000㎡ 미만 0분, 10,000㎡ 미만 15분 | 예상 조사 시간에 더하는 총면적별 추가 시간. 작은 면적부터 적는다 |
 | `jaehae.inspection.max-area-extra-minutes` | - | `30` | 마지막 구간 이상일 때 더하는 시간(분) |
