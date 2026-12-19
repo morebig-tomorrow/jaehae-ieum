@@ -215,7 +215,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 ## 7. AI Service 계약
 
-필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (v0.5)가 기준이다. 아래에서 Review와 Temporal은 Backend A의 반영 범위를 설명한다. Backend B는 같은 입력 계약으로 계획 및 두 문서 형식을 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
+필드 단위 계약은 AI 저장소의 [docs/api-contract.md](https://github.com/morebig-tomorrow/jaehae-ieum-ai/blob/main/docs/api-contract.md) (Review v0.8, Photo Check v0.7)가 기준이다. 아래에서 Review와 Temporal은 Backend A의 반영 범위를 설명한다. Backend B는 같은 입력 계약으로 계획 및 두 문서 형식을 연동한다. 이 섹션은 백엔드가 알아야 할 요약이다. 둘이 다르면 AI 저장소 문서를 따르고 이 섹션을 고친다.
 
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
@@ -226,6 +226,8 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST /ai/document | 보완 권장, 현장조사 완료 / P0 | `document_type`(SUPPLEMENT_REQUEST / INSPECTION_REGISTER)에 따라 다름 | 의견 문장, 미확인 항목, 근거 ID만. 아래 문서 필드 매핑 섹션 참고 | AWAIT_OFFICER_REVIEW |
 | POST /ai/monitor | 최초 신고 확정 / P1 | `report`, observed_damage[], recent_observations[] | monitoring_required, reason, checkpoints[{day, tasks[], photo_targets[]}], disclaimer | SCHEDULE_MONITORING / NONE |
 
+- Review v0.8의 `guidance[].target`은 `missing_evidence[].type` 코드와 일치하며, 피해 항목 번호도 함께 비교한다. `evidence_quality[].note`는 문제가 없으면 null이고, `overall` 계산에는 `coverage`를 사용하지 않는다.
+- 초안을 다시 검토하면 v0.8 결과를 생성하거나 같은 입력의 v0.8 결과를 사용한다. 이전 분석은 이력에 보존하며, 조사 계획 요청에는 누락 증거와 코드·항목 번호가 일치하는 안내만 전달한다.
 - 필수 입력 누락은 백엔드가 코드로 검사한다. `/ai/review` 결과에 `missing_fields` 는 없다.
 - 응답의 모든 `evidence_ids` 에는 요청에 있던 ID만 담긴다.
 

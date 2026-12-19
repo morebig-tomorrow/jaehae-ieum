@@ -32,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.jaehaeieum.TestcontainersConfiguration;
+import com.example.jaehaeieum.ai.AiSource;
 import com.example.jaehaeieum.analysis.AiAnalysisRepository;
 import com.example.jaehaeieum.evidence.EvidenceRepository;
 import com.example.jaehaeieum.analysis.SupplementRecommendedEvent;
@@ -87,7 +88,7 @@ class AiContractTest {
     AiAnalysisRepository analyses;
 
     @Test
-    void 요청은_v05_형식이고_응답의_mode와_next_action을_기록한다() throws Exception {
+    void v05_요청과_v08_검토_응답을_연동한다() throws Exception {
         clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
         long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
         long photo = body(mvc.perform(multipart("/api/evidences")
@@ -115,6 +116,18 @@ class AiContractTest {
         assertThat(review.get("analysis").get("source").asString()).isEqualTo("LIVE");
         assertThat(review.get("analysis").get("nextAction").asString()).isEqualTo("READY_TO_SUBMIT");
 
+        long analysisId = review.path("analysis").path("id").asLong();
+        var stored = analyses.findById(analysisId).orElseThrow();
+        assertThat(stored.getDedupKey()).startsWith("LIVE:REVIEW:v08:");
+        JsonNode result = review.path("analysis").path("result");
+        assertThat(result.path("guidance").path(0).path("target").asString()).isEqualTo("WHOLE_TREE");
+        assertThat(result.path("guidance").path(0).path("damage_item_no").asInt()).isEqualTo(4);
+        assertThat(result.path("evidence_quality").path(0).path("note").isNull()).isTrue();
+        assertThat(result.path("evidence_quality").path(0).path("overall").asString()).isEqualTo("GOOD");
+        assertThat(result.path("evidence_quality").path(0).path("coverage").asString()).isEqualTo("POOR");
+        mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.analysis.id").value(analysisId));
+
         JsonNode reviewRequest = mapper.readTree(REQUESTS.get("/ai/review"));
         JsonNode report = reviewRequest.get("report");
         assertThat(report.get("report_id").asString()).isEqualTo("DRAFT-" + reportId);
@@ -141,7 +154,18 @@ class AiContractTest {
         assertThat(evidence.path("damage_item_no").asInt()).isEqualTo(4);
         assertThat(evidence.get("source").asString()).isEqualTo("FARMER");
 
+        ObjectNode legacy = (ObjectNode) result.deepCopy();
+        var guidance = (tools.jackson.databind.node.ArrayNode) legacy.path("guidance");
+        guidance.addObject().put("target", "감귤나무 전체").put("damage_item_no", 4).put("instruction", "이전 안내");
+        guidance.addObject().put("target", "WHOLE_TREE").put("damage_item_no", 1).put("instruction", "다른 항목 안내");
+        stored.complete(legacy.toString(), "READY_TO_SUBMIT", AiSource.LIVE, clock.now());
+        analyses.save(stored);
+
         mvc.perform(post("/api/reports/" + reportId + "/submit")).andExpect(status().isOk());
+        JsonNode forwarded = mapper.readTree(REQUESTS.get("/ai/plan")).path("review_result").path("guidance");
+        assertThat(forwarded).isEqualTo(result.path("guidance"));
+        assertThat(analyses.findById(analysisId).orElseThrow().getResultJson()).contains("감귤나무 전체");
+
         clock.advanceDays(4);
         long followUpId = body(mvc.perform(post("/api/reports/" + reportId + "/observations")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -236,8 +260,15 @@ class AiContractTest {
                                "errors": [{"code": "LLM_TIMEOUT", "message": "분석 시간이 초과되었습니다.", "field": null}],
                                "mode": "live"}"""
                             : """
-                              {"success": true, "report_id": "x", "result": {"observed_damage": []},
-                               "next_action": "READY_TO_SUBMIT", "errors": [], "mode": "live"}""";
+                              {"success": true, "report_id": "x", "result": {
+                                  "observed_damage": [],
+                                  "missing_evidence": [{"type":"WHOLE_TREE","label":"나무 전체","reason":"추가 확인","damage_item_no":4}],
+                                  "guidance": [{"target":"WHOLE_TREE","instruction":"나무 전체를 찍어 주세요.","damage_item_no":4}],
+                                  "evidence_quality": [{"evidence_id":"%s","crop_identifiable":"GOOD","focus":"GOOD",
+                                      "brightness":"GOOD","coverage":"POOR","overall":"GOOD","note":null}]},
+                               "next_action": "READY_TO_SUBMIT", "errors": [], "mode": "live"}"""
+                                .formatted(new ObjectMapper().readTree(request).path("observation")
+                                        .path("evidences").path(0).path("evidence_id").asString());
                     case "/ai/temporal" -> {
                         String firstPrevious = request.replaceAll("(?s).*\"previous_observations\":\\[\\{\"observation_id\":\"(\\d+)\".*", "$1");
                         yield """

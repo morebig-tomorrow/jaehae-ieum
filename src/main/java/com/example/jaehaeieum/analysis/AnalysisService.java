@@ -51,7 +51,7 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * AI 검토와 시점 비교를 실행하고 이력을 남긴다.
  * 분석 기록 저장과 AI 호출을 나눠서, AI가 실패하거나 느려도 신고·관찰 저장은 영향을 받지 않는다.
- * 요청 형식은 jaehae-ieum-ai 저장소의 docs/api-contract.md (v0.5)를 따른다.
+ * 요청 형식은 jaehae-ieum-ai 저장소의 docs/api-contract.md의 계약을 따른다.
  */
 @Service
 public class AnalysisService {
@@ -122,7 +122,7 @@ public class AnalysisService {
     /** 신고서와 최초 관찰(사진 포함)을 /ai/review로 검토한다. 입력이 같으면 이전 결과를 그대로 돌려준다. */
     public AiAnalysis review(Report report, Observation initial, List<Evidence> evidences, DisasterEvent disaster) {
         List<Long> evidenceIds = ids(evidences);
-        String dedupKey = "REVIEW:v05:r" + report.getId() + ":" + digest("v" + report.getVersion() + "|o" + initial.getId()
+        String dedupKey = "REVIEW:v08:r" + report.getId() + ":" + digest("v" + report.getVersion() + "|o" + initial.getId()
                 + "@" + initial.getObservedAt() + "#" + Objects.hashCode(initial.getDescription()) + "#"
                 + initial.getSymptoms() + "|e" + evidenceKey(evidences));
         return run(AiAgent.REVIEW, report.getId(), initial.getId(), evidenceIds, List.of(), dedupKey, () -> {
