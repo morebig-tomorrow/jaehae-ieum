@@ -48,12 +48,12 @@ src/main/java/com/example/jaehaeieum/
 - 다른 모듈의 테이블을 직접 수정하지 않는다. 소유 모듈의 서비스나 합의된 인터페이스를 호출한다.
 - Report 상태 갱신은 A의 Report 서비스가 제공하는 전이 메서드를 B가 호출한다.
 - 관리자 신고 목록은 Report의 공개 조회 기능을 쓴다. B가 Report의 영속성 구조를 바꾸거나 복제하지 않는다.
-- 추가 분석 결과가 보완 검토를 요구하면 A가 B의 SupplementRequest 생성 인터페이스를 호출한다.
-- 새 관찰이 등록되면 A가 B의 인터페이스로 조사 계획·배정에 "변경 필요" 표시를 요청한다. B는 확정 배정을 자동으로 바꾸지 않는다.
+- 추가 분석 결과가 보완 검토를 요구하면 A가 이벤트를 발행하고 B가 보완 요청을 생성한다.
+- 새 관찰 이벤트를 받으면 B가 조사 계획·배정에 "변경 필요"를 표시한다. B는 확정 배정을 자동으로 바꾸지 않는다.
 
 ### A가 B에 제공하는 것 (A 임시 구현, 팀 확인 필요)
 
-B 모듈이 아직 없어서 A는 B의 인터페이스를 직접 부르지 않고 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_COMMIT)` 와 새 트랜잭션으로 받는 것을 권장한다.
+A는 Spring 이벤트를 발행한다. B는 `@TransactionalEventListener(AFTER_COMMIT)`로 처리하고 자체 변경을 새 트랜잭션에 저장한다.
 
 | 이벤트 | 발행 시점 | B가 할 일 |
 |---|---|---|
@@ -65,7 +65,7 @@ B 모듈이 아직 없어서 A는 B의 인터페이스를 직접 부르지 않�
 
 - `ReportService.changeStatus(reportId, target)`: 배정, 현장조사, 담당자 확인 때의 상태 전이. 정해진 순서가 아니면 409.
 - `ReportService.findSummaries(status)`: 관리자 신고 목록용 조회. status가 null이면 전체.
-- `TimelineService.timeline(reportId)`: 관찰, 사진, AI 분석, 재관찰 일정. 보완 이력은 B 모듈이 생기면 더한다.
+- `TimelineService.timeline(reportId)`: 관찰, 사진, AI 분석, 재관찰 일정. 보완 이력은 별도의 보완 요청 조회 API로 제공한다.
 
 ## 3. 데이터 계약
 
@@ -165,7 +165,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 ## 6. API 목록
 
-경로는 공통 prefix를 뺀 상대 경로다. A 모듈은 `/api` 를 prefix로 쓴다 (팀 확인 필요). 구현 상태의 "구현"은 A 브랜치 기준이다.
+경로는 공통 prefix를 뺀 상대 경로다. A 모듈은 `/api` 를 prefix로 쓴다 (팀 확인 필요). 구현 상태는 현재 브랜치를 기준으로 표시한다.
 
 | Method | Path | 설명 | 담당 | 구현 |
 |---|---|---|---|---|
