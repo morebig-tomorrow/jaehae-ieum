@@ -17,8 +17,6 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-import com.example.jaehaeieum.analysis.AnalysisService;
-import com.example.jaehaeieum.analysis.dto.PhotoCheckResponse;
 import com.example.jaehaeieum.global.ApiException;
 
 @RestController
@@ -27,19 +25,8 @@ public class EvidenceController {
 
     private final EvidenceService service;
 
-    private final AnalysisService analysis;
-
-    public EvidenceController(EvidenceService service, AnalysisService analysis) {
+    public EvidenceController(EvidenceService service) {
         this.service = service;
-        this.analysis = analysis;
-    }
-
-    @PostMapping(value = "/check", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public PhotoCheckResponse check(
-            @RequestPart("file") MultipartFile file,
-            @RequestParam Long disasterEventId,
-            @RequestParam PhotoSubject subject) {
-        return analysis.checkPhoto(disasterEventId, subject, file);
     }
 
     /** 사진 업로드. 받은 id를 신고 작성이나 추가 관찰 요청의 evidenceIds에 넣는다. */

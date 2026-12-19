@@ -3,16 +3,13 @@ package com.example.jaehaeieum.supplement;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.example.jaehaeieum.analysis.SupplementRecommendedEvent;
 import com.example.jaehaeieum.global.ApiException;
 import com.example.jaehaeieum.global.clock.DemoClock;
 import com.example.jaehaeieum.report.ReportService;
 
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 @Service
 class SupplementService {
@@ -28,17 +25,6 @@ class SupplementService {
         this.reports = reports;
         this.mapper = mapper;
         this.clock = clock;
-    }
-
-    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
-    public boolean exists(Long analysisId) {
-        return repository.existsByAnalysisId(analysisId);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void saveDraft(SupplementRecommendedEvent event, ObjectNode document) {
-        repository.insertPending(event.reportId(), event.observationId(), event.analysisId(),
-                mapper.writeValueAsString(document), clock.now());
     }
 
     @Transactional(readOnly = true)

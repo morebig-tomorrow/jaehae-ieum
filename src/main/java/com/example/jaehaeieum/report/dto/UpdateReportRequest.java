@@ -12,7 +12,10 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
-/** 제출 전 초안 수정. null인 필드는 바꾸지 않는다. evidenceIds는 기존 사진에 더해 연결한다. */
+/**
+ * 제출 전 초안 수정. null인 필드는 바꾸지 않는다. evidenceIds는 기존 사진에 더해 연결한다.
+ * replacedEvidenceIds는 초안에서 뺄 이전 사진이며, 대신할 새 사진을 evidenceIds에 함께 보낸다.
+ */
 public record UpdateReportRequest(
         @Size(max = 300) String location,
         @Size(max = 100) String region,
@@ -23,6 +26,7 @@ public record UpdateReportRequest(
         @Size(max = 2000) String description,
         @Size(max = 20) List<@Size(max = 50) String> symptoms,
         @Size(max = 1000) String supplementUnavailableReason,
-        List<Long> evidenceIds,
+        List<@NotNull Long> evidenceIds,
+        List<@NotNull Long> replacedEvidenceIds,
         @Size(max = 10) List<@NotNull @Valid DamageItem> damageItems) {
 }

@@ -76,6 +76,10 @@ public class ReportService {
         return repository.findById(id).orElseThrow(() -> ApiException.notFound("신고", id));
     }
 
+    private Report getLocked(Long id) {
+        return repository.findLockedById(id).orElseThrow(() -> ApiException.notFound("신고", id));
+    }
+
     public ReportDetailResponse detail(Long id) {
         Report report = get(id);
         Observation initial = observationService.getInitial(id);
@@ -89,7 +93,7 @@ public class ReportService {
     /** 제출 전 초안만 고칠 수 있다. 확정 후에는 409를 돌려주고 추가 관찰로 기록하게 한다. */
     @Transactional
     public Report update(Long id, UpdateReportRequest request) {
-        Report report = get(id);
+        Report report = getLocked(id);
         report.requireDraft();
         BigDecimalPair areas = new BigDecimalPair(
                 request.cultivationAreaM2() != null ? request.cultivationAreaM2() : report.getCultivationAreaM2(),
@@ -103,6 +107,7 @@ public class ReportService {
             throw ApiException.badRequest("FUTURE_OBSERVED_AT", "관찰 시각이 현재(시연 시계 기준)보다 늦습니다.");
         }
         initial.updateInitialDraft(request.observedAt(), request.description(), request.symptoms());
+        evidenceService.replace(request.replacedEvidenceIds(), request.evidenceIds(), initial.getId());
         evidenceService.attach(request.evidenceIds(), initial.getId());
         evidenceService.validateDamageItems(initial.getId(), report.getDamageItems().stream().map(DamageItem::itemNo).toList());
         return report;
@@ -116,7 +121,7 @@ public class ReportService {
     public ReviewResponse review(Long id) {
         Report report = get(id);
         if (!report.isDraft()) {
-            throw ApiException.conflict("REPORT_ALREADY_SUBMITTED", "확정된 신고는 다시 검토하지 않습니다. 추가 관찰 비교를 쓰세요.");
+            throw ApiException.conflict("REPORT_ALREADY_SUBMITTED", "확정된 신고는 다시 검토하지 않습니다. 추가 피해는 추가 관찰로 기록해 주세요.");
         }
         Observation initial = observationService.getInitial(id);
         List<Evidence> evidences = evidenceService.findByObservation(initial.getId());
@@ -131,7 +136,7 @@ public class ReportService {
      */
     @Transactional
     public Report submit(Long id, SubmitReportRequest request) {
-        Report report = get(id);
+        Report report = getLocked(id);
         if (!report.isDraft()) {
             return report;
         }

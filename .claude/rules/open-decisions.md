@@ -8,7 +8,7 @@
 2. **재관찰 일차 계산 기준**: 보고서는 신고일(12/07)을 1일 차로 세지만 "3일·5일 경과 버튼"이라는 표현도 쓴다. 기준일(신고일 또는 재해일)과 1일 차부터 셀지 정한다. A 임시 구현: 신고 확정일이 1일 차(12/07 확정이면 3일 차 12/09, 5일 차 12/11).
 3. **조사 이후 재검토 표시**: 현장조사 뒤 새 피해가 들어왔을 때의 상태를 ReportStatus에 넣을지 별도 플래그로 둘지 정한다. 제안은 ReportStatus 밖의 별도 플래그.
 4. **monitoringStatus 값**: enum 값이 정의되지 않았다. A 임시 구현: `NOT_STARTED`, `MONITORING` 두 값만 둔다.
-5. **A와 B 사이 인터페이스**: SupplementRequest 생성, 계획·배정 "변경 필요" 표시, Report 상태 전이 메서드의 시그니처를 정한다. 보완 요청서 초안(`/ai/document`)을 누가 부를지도 정한다. A 임시 구현: A가 Spring 이벤트 3개를 발행하고 B가 받아 처리한다. 보완 요청서 초안은 B가 부른다. 상태 전이는 `ReportService.changeStatus`. 자세한 내용은 ARCHITECTURE.md의 "A가 B에 제공하는 것" 섹션.
+5. **A와 B 사이 인터페이스**: 계획·배정 "변경 필요" 표시, Report 상태 전이 메서드의 시그니처를 정한다. A 임시 구현: A가 Spring 이벤트 2개를 발행하고 B가 받아 처리한다. 상태 전이는 `ReportService.changeStatus`. 자세한 내용은 ARCHITECTURE.md의 "A가 B에 제공하는 것" 섹션.
 6. **기한 후 자료 표시 방식**: Observation에 플래그로 저장할지, submittedAt과 reportingDeadline으로 조회할 때 계산할지 정한다. A 임시 구현: 제출 때 `afterDeadline` 플래그로 저장.
 7. **스키마 규약**: ID 타입, JSON 필드 표기(snake_case 또는 camelCase), nullable, 외래키·유니크 제약, DB 마이그레이션 담당자. A 임시 구현: Long ID, 앱 API는 camelCase와 AI API는 snake_case, 모듈 사이 외래키 없음, `ddl-auto=update`.
 8. **API 공통 규약**: 공통 prefix, 오류 응답 형식, 권한 처리, 멱등성 키 전달 방식. A 임시 구현: `/api`, ProblemDetail + `code`, 권한 검사 없음, `Idempotency-Key` 헤더.

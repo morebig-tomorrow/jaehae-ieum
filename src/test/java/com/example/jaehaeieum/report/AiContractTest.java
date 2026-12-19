@@ -3,7 +3,9 @@ package com.example.jaehaeieum.report;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -12,12 +14,19 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -26,17 +35,16 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.event.ApplicationEvents;
-import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.jaehaeieum.TestcontainersConfiguration;
 import com.example.jaehaeieum.ai.AiSource;
 import com.example.jaehaeieum.analysis.AiAnalysisRepository;
-import com.example.jaehaeieum.evidence.EvidenceRepository;
-import com.example.jaehaeieum.analysis.SupplementRecommendedEvent;
+import com.example.jaehaeieum.disaster.DisasterEvent;
+import com.example.jaehaeieum.disaster.DisasterEventRepository;
 import com.example.jaehaeieum.global.clock.DemoClock;
+import com.example.jaehaeieum.inspection.InspectionPlanService;
 import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.JsonNode;
@@ -48,12 +56,15 @@ import tools.jackson.databind.node.ObjectNode;
  */
 @SpringBootTest(properties = {"jaehae.storage.local-dir=build/test-uploads", "test.ai.fixture=false"})
 @AutoConfigureMockMvc
-@RecordApplicationEvents
 @Import(TestcontainersConfiguration.class)
 class AiContractTest {
 
     static final Map<String, String> REQUESTS = new ConcurrentHashMap<>();
-    static final AtomicInteger REVIEW_CALLS = new AtomicInteger();
+    static final AtomicInteger CALLS = new AtomicInteger();
+    static final AtomicBoolean FAIL_NEXT_REVIEW = new AtomicBoolean();
+    static final byte[] SUITABLE = {1, 2, 3};
+    static final byte[] BLURRY = {9, 9, 9};
+    static final String BLURRY_BASE64 = "CQkJ";
     static final HttpServer AI = startStub();
 
     @DynamicPropertySource
@@ -76,59 +87,48 @@ class AiContractTest {
     DemoClock clock;
 
     @Autowired
-    ApplicationEvents events;
+    DisasterEventRepository disasters;
 
     @Autowired
-    ReportRepository reports;
-
-    @Autowired
-    EvidenceRepository evidences;
+    InspectionPlanService plans;
 
     @Autowired
     AiAnalysisRepository analyses;
 
     @Test
-    void v05_요청과_v08_검토_응답을_연동한다() throws Exception {
+    void 검토_요청과_v09_응답을_연동하고_조사_계획에_넘긴다() throws Exception {
         clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
-        long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
-        long photo = body(mvc.perform(multipart("/api/evidences")
-                .file(new MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[] {1, 2, 3}))
-                .param("subject", "CLOSE_UP").param("damageItemNo", "4"))).get("id").asLong();
-        String createBody = """
+        long photo = upload(SUITABLE, "CLOSE_UP", 4);
+        JsonNode created = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON).content("""
                 {"disasterEventId": %d, "farmerId": "farmer-secret", "location": "서귀포시 남원읍 가상리 7",
                  "region": "남원읍", "damageItems": [
                     {"itemNo": 1, "facilityName": "노지감귤", "totalAreaM2": 3300,
                      "reportedQuantity": {"value": 1000, "unit": "㎡"}},
                     {"itemNo": 4, "facilityName": "감귤 묘목", "reportedQuantity": {"value": 3, "unit": "주"}}],
                  "observedAt": "2026-12-07T08:00:00+09:00", "symptoms": ["과피 상처"], "evidenceIds": [%d]}"""
-                .formatted(disasterId, photo);
-        JsonNode created = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
-                .content(createBody)));
+                .formatted(hailId(), photo))).andExpect(status().isCreated()));
         long reportId = created.get("report").get("id").asLong();
-        long initialId = created.get("initialObservation").get("id").asLong();
 
         // 첫 검토는 AI가 success=false로 답한다. FAILED로 남고, 같은 입력으로 다시 부르면 재실행된다.
-        JsonNode failed = body(mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk()));
-        assertThat(failed.get("analysis").get("status").asString()).isEqualTo("FAILED");
-        assertThat(failed.get("analysis").get("errorMessage").asString()).contains("LLM_TIMEOUT");
-        JsonNode review = body(mvc.perform(post("/api/reports/" + reportId + "/review")));
-        assertThat(review.get("analysis").get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(review.get("analysis").get("source").asString()).isEqualTo("LIVE");
-        assertThat(review.get("analysis").get("nextAction").asString()).isEqualTo("READY_TO_SUBMIT");
+        FAIL_NEXT_REVIEW.set(true);
+        JsonNode failed = review(reportId);
+        assertThat(failed.get("status").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("errorMessage").asString()).contains("LLM_TIMEOUT");
+        JsonNode review = review(reportId);
+        assertThat(review.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(review.get("source").asString()).isEqualTo("LIVE");
+        assertThat(review.get("nextAction").asString()).isEqualTo("READY_TO_SUBMIT");
 
-        long analysisId = review.path("analysis").path("id").asLong();
-        var stored = analyses.findById(analysisId).orElseThrow();
-        assertThat(stored.getDedupKey()).startsWith("LIVE:REVIEW:v08:");
-        JsonNode result = review.path("analysis").path("result");
-        assertThat(result.path("guidance").path(0).path("target").asString()).isEqualTo("WHOLE_TREE");
-        assertThat(result.path("guidance").path(0).path("damage_item_no").asInt()).isEqualTo(4);
-        assertThat(result.path("evidence_quality").path(0).path("note").isNull()).isTrue();
-        assertThat(result.path("evidence_quality").path(0).path("overall").asString()).isEqualTo("GOOD");
-        assertThat(result.path("evidence_quality").path(0).path("coverage").asString()).isEqualTo("POOR");
-        mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.analysis.id").value(analysisId));
+        long analysisId = review.path("id").asLong();
+        assertThat(analyses.findById(analysisId).orElseThrow().getDedupKey()).startsWith("LIVE:REVIEW:v09:");
+        JsonNode analyzed = review.path("result").path("photos").path(0);
+        assertThat(analyzed.path("evidence_id").asString()).isEqualTo(String.valueOf(photo));
+        assertThat(analyzed.path("status").asString()).isEqualTo("SUITABLE");
+        assertThat(review(reportId).path("id").asLong()).isEqualTo(analysisId);
 
-        JsonNode reviewRequest = mapper.readTree(REQUESTS.get("/ai/review"));
+        JsonNode reviewRequest = lastRequest("/ai/review");
+        assertThat(reviewRequest.path("required_subjects").valueStream().map(JsonNode::asString))
+                .containsExactly("CLOSE_UP", "WHOLE_TREE", "FIELD_OVERVIEW");
         JsonNode report = reviewRequest.get("report");
         assertThat(report.get("report_id").asString()).isEqualTo("DRAFT-" + reportId);
         assertThat(report.get("disaster_occurred_at").asString()).isEqualTo("2026-12-06");
@@ -145,100 +145,272 @@ class AiContractTest {
         JsonNode observation = reviewRequest.get("observation");
         assertThat(observation.get("observation_id").isString()).isTrue();
         assertThat(observation.has("estimated_damage_area_m2")).isFalse();
-        assertThat(observation.path("item_estimates").isArray()).isTrue();
+        assertThat(observation.has("item_estimates")).isFalse();
         assertThat(observation.get("symptoms").get(0).asString()).isEqualTo("과피 상처");
         JsonNode evidence = observation.get("evidences").get(0);
         assertThat(evidence.get("evidence_id").asString()).isEqualTo(String.valueOf(photo));
         assertThat(evidence.get("image_url").asString()).isEqualTo("data:image/jpeg;base64,AQID");
+        assertThat(evidence.has("photo_analysis")).isFalse();
         assertThat(evidence.get("subject").asString()).isEqualTo("CLOSE_UP");
         assertThat(evidence.path("damage_item_no").asInt()).isEqualTo(4);
         assertThat(evidence.get("source").asString()).isEqualTo("FARMER");
 
-        ObjectNode legacy = (ObjectNode) result.deepCopy();
-        var guidance = (tools.jackson.databind.node.ArrayNode) legacy.path("guidance");
-        guidance.addObject().put("target", "감귤나무 전체").put("damage_item_no", 4).put("instruction", "이전 안내");
-        guidance.addObject().put("target", "WHOLE_TREE").put("damage_item_no", 1).put("instruction", "다른 항목 안내");
-        stored.complete(legacy.toString(), "READY_TO_SUBMIT", AiSource.LIVE, clock.now());
-        analyses.save(stored);
+        submit(reportId);
+        JsonNode planRequest = lastRequest("/ai/plan");
+        assertThat(planRequest.path("review_result")).isEqualTo(review.path("result"));
+        assertThat(planRequest.has("temporal_results")).isFalse();
 
-        mvc.perform(post("/api/reports/" + reportId + "/submit")).andExpect(status().isOk());
-        JsonNode forwarded = mapper.readTree(REQUESTS.get("/ai/plan")).path("review_result").path("guidance");
-        assertThat(forwarded).isEqualTo(result.path("guidance"));
-        assertThat(analyses.findById(analysisId).orElseThrow().getResultJson()).contains("감귤나무 전체");
-
+        // 추가 관찰은 저장하되, AI 계약에서 빠진 FOLLOW_UP 관찰과 item_estimates는 보내지 않는다.
         clock.advanceDays(4);
-        long followUpId = body(mvc.perform(post("/api/reports/" + reportId + "/observations")
-                .contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/reports/" + reportId + "/observations").contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"observedAt": "2026-12-11T08:30:00+09:00",
                          "itemEstimates": [{"itemNo": 4, "reportedQuantity": {"value": 5, "unit": "주"}}]}
-                        """)))
-                .get("id").asLong();
-
-        // AI가 mode=live, next_action=CREATE_SUPPLEMENT_DRAFT로 답하면 LIVE로 기록하고 보완 권장 이벤트를 낸다.
-        JsonNode analysis = body(mvc.perform(post("/api/observations/" + followUpId + "/analyze")));
-        assertThat(analysis.get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(analysis.get("source").asString()).isEqualTo("LIVE");
-        assertThat(analysis.get("comparedObservationIds").get(0).asLong()).isEqualTo(initialId);
-        assertThat(events.stream(SupplementRecommendedEvent.class).count()).isEqualTo(1);
-
-        JsonNode temporalRequest = mapper.readTree(REQUESTS.get("/ai/temporal"));
-        assertThat(temporalRequest.get("report").get("report_id").asString()).startsWith("JEJU-2026-");
-        assertThat(temporalRequest.get("report").get("reported_at").asString()).startsWith("2026-12-07T09:00");
-        assertThat(temporalRequest.get("previous_observations").size()).isEqualTo(1);
-        assertThat(temporalRequest.get("previous_observations").get(0).get("observation_id").asString())
-                .isEqualTo(String.valueOf(initialId));
-        JsonNode estimate = temporalRequest.path("current_observation").path("item_estimates").path(0);
-        assertThat(estimate.path("item_no").asInt()).isEqualTo(4);
-        assertThat(estimate.path("reported_quantity").path("value").asInt()).isEqualTo(5);
-        assertThat(estimate.path("reported_quantity").path("unit").asString()).isEqualTo("주");
-        assertThat(temporalRequest.get("current_observation").get("observation_id").asString())
-                .isEqualTo(String.valueOf(followUpId));
+                        """)).andExpect(status().isCreated());
+        plans.refresh(reportId);
+        JsonNode observations = lastRequest("/ai/plan").path("observations");
+        assertThat(observations.size()).isEqualTo(1);
+        assertThat(observations.path(0).path("observation_type").asString()).isEqualTo("INITIAL");
+        assertThat(observations.path(0).has("item_estimates")).isFalse();
+        assertThat(REQUESTS.keySet()).containsOnly("/ai/review", "/ai/plan");
     }
 
     @Test
-    void 초안_전_사진_검사는_대상별_결과를_주고_신고를_만들지_않는다() throws Exception {
-        long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
-        var photo = new MockMultipartFile("file", "preview.jpg", "image/jpeg", new byte[] {1, 2, 3});
-        long reportCount = reports.count();
-        long evidenceCount = evidences.count();
-        long analysisCount = analyses.count();
-        int reviewCalls = REVIEW_CALLS.get();
+    void 다시_찍은_사진만_새로_분석하고_이전_사진과_이력은_보존한다() throws Exception {
+        long kept = upload(SUITABLE, "CLOSE_UP", null);
+        long blurry = upload(BLURRY, "WHOLE_TREE", null);
+        long reportId = draft(hailId(), kept, blurry);
 
-        mvc.perform(multipart("/api/evidences/check").file(photo)
-                .param("disasterEventId", String.valueOf(disasterId)).param("subject", "CLOSE_UP"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("SUITABLE"))
-                .andExpect(jsonPath("$.message").value("피해 부위가 잘 보여요."));
-        JsonNode request = mapper.readTree(REQUESTS.get("/ai/photo-check"));
-        assertThat(request.path("check_id").asString()).startsWith("PHOTO-CHECK-");
-        assertThat(request.path("disaster_type").asString()).isNotBlank();
-        assertThat(request.path("disaster_name").asString()).isNotBlank();
-        assertThat(request.path("subject").asString()).isEqualTo("CLOSE_UP");
-        assertThat(request.path("image_url").asString()).isEqualTo("data:image/jpeg;base64,AQID");
-        assertThat(request.size()).isEqualTo(5);
+        JsonNode first = review(reportId);
+        assertThat(first.path("nextAction").asString()).isEqualTo("RETAKE_PHOTOS");
+        assertThat(first.path("result").path("photos").path(1).path("status").asString()).isEqualTo("RETAKE");
 
-        mvc.perform(multipart("/api/evidences/check").file(photo)
-                .param("disasterEventId", String.valueOf(disasterId)).param("subject", "FIELD_OVERVIEW"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("RETAKE"))
-                .andExpect(jsonPath("$.message").value("밭 전경을 넓게 찍어 주세요."));
-        for (String subject : new String[] {"DAMAGE_ZONE", "WHOLE_TREE"}) {
-            mvc.perform(multipart("/api/evidences/check").file(photo)
-                    .param("disasterEventId", String.valueOf(disasterId)).param("subject", subject))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("UNAVAILABLE"));
+        // 대체한 사진은 초안에서 빠지고, 같은 요청을 다시 보내도 결과가 같다.
+        long retaken = upload(SUITABLE, "WHOLE_TREE", null);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            JsonNode updated = body(replace(reportId, List.of(retaken), List.of(blurry)).andExpect(status().isOk()));
+            assertThat(evidenceIds(updated.path("initialObservation"))).containsExactly(kept, retaken);
         }
-        for (String subject : new String[] {"OTHER", "UNKNOWN"}) {
-            mvc.perform(multipart("/api/evidences/check").file(photo)
-                    .param("disasterEventId", String.valueOf(disasterId)).param("subject", subject))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code").value("INVALID_PHOTO_SUBJECT"));
+
+        // 남은 사진은 이전 분석을 그대로 넘기고 이미지를 생략한다. 새 사진만 이미지를 보낸다.
+        JsonNode second = review(reportId);
+        assertThat(second.path("nextAction").asString()).isEqualTo("READY_TO_SUBMIT");
+        assertThat(ids(second.path("evidenceIds"))).containsExactly(kept, retaken);
+        JsonNode sent = lastRequest("/ai/review").path("observation").path("evidences");
+        assertThat(sent.size()).isEqualTo(2);
+        assertThat(sent.path(0).path("photo_analysis")).isEqualTo(first.path("result").path("photos").path(0));
+        assertThat(sent.path(0).has("image_url")).isFalse();
+        assertThat(sent.path(1).path("evidence_id").asString()).isEqualTo(String.valueOf(retaken));
+        assertThat(sent.path(1).has("photo_analysis")).isFalse();
+        assertThat(sent.path(1).path("image_url").asString()).startsWith("data:image/jpeg;base64,");
+
+        // 이전 사진의 파일·기록과 첫 분석은 그대로 남는다.
+        mvc.perform(get("/api/evidences/" + blurry)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.observationId").isNotEmpty());
+        mvc.perform(get("/api/evidences/" + blurry + "/content")).andExpect(status().isOk())
+                .andExpect(content().bytes(BLURRY));
+        JsonNode entry = body(mvc.perform(get("/api/reports/" + reportId + "/timeline"))).path("entries").path(0);
+        assertThat(evidenceIds(entry.path("observation"))).containsExactly(kept, retaken);
+        assertThat(entry.path("analyses").size()).isEqualTo(2);
+        assertThat(entry.path("analyses").path(0).path("result")).isEqualTo(first.path("result"));
+        assertThat(ids(entry.path("analyses").path(0).path("evidenceIds"))).containsExactly(kept, blurry);
+    }
+
+    @Test
+    void 촬영_대상이_다른_이전_분석은_재사용하지_않는다() throws Exception {
+        long photo = upload(SUITABLE, "CLOSE_UP", null);
+        long reportId = draft(hailId(), photo);
+        long analysisId = review(reportId).path("id").asLong();
+        var stored = analyses.findById(analysisId).orElseThrow();
+        stored.complete(stored.getResultJson().replace("CLOSE_UP", "WHOLE_TREE"), "READY_TO_SUBMIT",
+                AiSource.LIVE, clock.now());
+        analyses.save(stored);
+        edit(reportId, "{\"description\": \"설명 추가\"}").andExpect(status().isOk());
+
+        assertThat(review(reportId).path("id").asLong()).isNotEqualTo(analysisId);
+        JsonNode sent = lastRequest("/ai/review").path("observation").path("evidences").path(0);
+        assertThat(sent.has("photo_analysis")).isFalse();
+        assertThat(sent.has("image_url")).isTrue();
+    }
+
+    @Test
+    void 실패한_검토가_있어도_마지막으로_끝난_분석을_재사용한다() throws Exception {
+        long photo = upload(SUITABLE, "CLOSE_UP", null);
+        long reportId = draft(hailId(), photo);
+        review(reportId);
+        edit(reportId, "{\"description\": \"설명 추가\"}").andExpect(status().isOk());
+        FAIL_NEXT_REVIEW.set(true);
+        assertThat(review(reportId).path("status").asString()).isEqualTo("FAILED");
+
+        assertThat(review(reportId).path("status").asString()).isEqualTo("COMPLETED");
+        assertThat(lastRequest("/ai/review").path("observation").path("evidences").path(0).has("photo_analysis"))
+                .isTrue();
+    }
+
+    @Test
+    void 다시_찍기_권장은_신고_제출을_막지_않는다() throws Exception {
+        long reportId = draft(hailId(), upload(BLURRY, "CLOSE_UP", null));
+        assertThat(review(reportId).path("nextAction").asString()).isEqualTo("RETAKE_PHOTOS");
+        submit(reportId);
+    }
+
+    @Test
+    void 대체된_사진이나_이전_형식의_검토는_조사_계획에_보내지_않는다() throws Exception {
+        // 대체한 뒤 재검토 없이 제출하면 이전 사진의 검토가 최신인 것처럼 전달되면 안 된다.
+        long blurry = upload(BLURRY, "CLOSE_UP", null);
+        long replacedReport = draft(hailId(), blurry);
+        review(replacedReport);
+        replace(replacedReport, List.of(upload(SUITABLE, "CLOSE_UP", null)), List.of(blurry))
+                .andExpect(status().isOk());
+        submit(replacedReport);
+        assertThat(lastRequest("/ai/plan").has("review_result")).isFalse();
+
+        // photos가 없는 v0.8 결과는 v0.9 조사 계획 요청에서 거절되므로 이력으로만 남긴다.
+        long legacyReport = draft(hailId(), upload(SUITABLE, "CLOSE_UP", null));
+        var stored = analyses.findById(review(legacyReport).path("id").asLong()).orElseThrow();
+        stored.complete("{\"evidence_quality\":[]}", "READY_TO_SUBMIT", AiSource.LIVE, clock.now());
+        analyses.save(stored);
+        submit(legacyReport);
+        assertThat(lastRequest("/ai/plan").path("report").path("report_id").asString()).startsWith("JEJU-");
+        assertThat(lastRequest("/ai/plan").has("review_result")).isFalse();
+    }
+
+    @Test
+    void 잘못된_사진_대체는_거절하고_초안을_바꾸지_않는다() throws Exception {
+        long photo = upload(SUITABLE, "CLOSE_UP", null);
+        long second = upload(SUITABLE, "WHOLE_TREE", null);
+        long reportId = draft(hailId(), photo, second);
+        long othersPhoto = upload(SUITABLE, "CLOSE_UP", null);
+        draft(hailId(), othersPhoto);
+        long unattached = upload(SUITABLE, "CLOSE_UP", null);
+        long fresh = upload(SUITABLE, "CLOSE_UP", null);
+
+        rejected(replace(reportId, List.of(fresh), List.of(othersPhoto)), 400, "EVIDENCE_NOT_IN_DRAFT");
+        rejected(replace(reportId, List.of(fresh), List.of(unattached)), 400, "EVIDENCE_NOT_IN_DRAFT");
+        rejected(replace(reportId, List.of(fresh), List.of(999_999L)), 404, "NOT_FOUND");
+        rejected(replace(reportId, List.of(fresh, photo), List.of(photo)), 400, "INVALID_REPLACEMENT");
+        // 새 사진 없이 빼거나, 이미 있는 사진을 새 사진처럼 보내면 사진이 줄어든다.
+        rejected(replace(reportId, List.of(), List.of(photo)), 400, "REPLACEMENT_REQUIRED");
+        rejected(replace(reportId, List.of(second), List.of(photo)), 400, "REPLACEMENT_REQUIRED");
+        rejected(replace(reportId, List.of(fresh), List.of(photo, second)), 400, "REPLACEMENT_REQUIRED");
+        // 새 사진을 연결할 수 없으면 대체도 함께 취소된다.
+        rejected(replace(reportId, List.of(othersPhoto), List.of(photo)), 409, "EVIDENCE_ALREADY_ATTACHED");
+        edit(reportId, "{\"evidenceIds\": [%d], \"replacedEvidenceIds\": [null]}".formatted(fresh))
+                .andExpect(status().isBadRequest());
+        assertThat(currentPhotos(reportId)).containsExactly(photo, second);
+
+        replace(reportId, List.of(fresh), List.of(photo)).andExpect(status().isOk());
+        rejected(replace(reportId, List.of(unattached), List.of(photo)), 409, "EVIDENCE_REPLACED");
+        rejected(edit(reportId, "{\"evidenceIds\": [%d]}".formatted(photo)), 409, "EVIDENCE_REPLACED");
+        assertThat(currentPhotos(reportId)).containsExactly(second, fresh);
+
+        submit(reportId);
+        rejected(replace(reportId, List.of(unattached), List.of(fresh)), 409, "REPORT_ALREADY_SUBMITTED");
+        assertThat(currentPhotos(reportId)).containsExactly(second, fresh);
+    }
+
+    @Test
+    void 같은_사진을_동시에_대체하면_하나만_반영한다() throws Exception {
+        long photo = upload(SUITABLE, "CLOSE_UP", null);
+        long reportId = draft(hailId(), photo);
+        List<Callable<Integer>> requests = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            long fresh = upload(SUITABLE, "CLOSE_UP", null);
+            requests.add(() -> replace(reportId, List.of(fresh), List.of(photo)).andReturn().getResponse().getStatus());
         }
-        assertThat(REVIEW_CALLS.get()).isEqualTo(reviewCalls);
-        assertThat(reports.count()).isEqualTo(reportCount);
-        assertThat(evidences.count()).isEqualTo(evidenceCount);
-        assertThat(analyses.count()).isEqualTo(analysisCount);
+        List<Integer> statuses = new ArrayList<>();
+        try (var pool = Executors.newFixedThreadPool(requests.size())) {
+            for (var result : pool.invokeAll(requests)) statuses.add(result.get());
+        }
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409, 409, 409);
+        assertThat(currentPhotos(reportId)).hasSize(1).doesNotContain(photo);
+    }
+
+    /** 웹 disaster-forms.ts의 photoDefaults와 같은 값·순서여야 한다. */
+    @ParameterizedTest
+    @CsvSource({
+            "HAIL, CLOSE_UP WHOLE_TREE FIELD_OVERVIEW",
+            "STRONG_WIND, DAMAGE_ZONE WHOLE_TREE FIELD_OVERVIEW",
+            "FLOODING, DAMAGE_ZONE FIELD_OVERVIEW CLOSE_UP",
+            "HEAVY_RAIN, DAMAGE_ZONE FIELD_OVERVIEW CLOSE_UP",
+            "COLD_DAMAGE, CLOSE_UP WHOLE_TREE FIELD_OVERVIEW",
+            "OTHER, CLOSE_UP WHOLE_TREE FIELD_OVERVIEW"})
+    void 재해_유형별_필요_촬영_대상을_보낸다(String type, String expected) throws Exception {
+        long disasterId = disasters.save(new DisasterEvent(type, "가상 재해",
+                OffsetDateTime.parse("2026-12-06T12:00:00+09:00"), OffsetDateTime.parse("2026-12-16T23:59:59+09:00")))
+                .getId();
+        review(draft(disasterId, upload(SUITABLE, "CLOSE_UP", null)));
+        assertThat(lastRequest("/ai/review").path("required_subjects").valueStream().map(JsonNode::asString))
+                .containsExactly(expected.split(" "));
+    }
+
+    @Test
+    void 사진을_등록할_때는_AI를_부르지_않고_사진_확인_API는_없다() throws Exception {
+        int calls = CALLS.get();
+        upload(SUITABLE, "CLOSE_UP", null);
+        mvc.perform(multipart("/api/evidences/check")
+                .file(new MockMultipartFile("file", "a.jpg", "image/jpeg", SUITABLE))
+                .param("disasterEventId", "1").param("subject", "CLOSE_UP"))
+                .andExpect(status().is4xxClientError());
+        assertThat(CALLS.get()).isEqualTo(calls);
+    }
+
+    private long hailId() {
+        return disasters.findAll().stream().filter(d -> d.getName().contains("우박")).findFirst().orElseThrow().getId();
+    }
+
+    private long upload(byte[] bytes, String subject, Integer damageItemNo) throws Exception {
+        var request = multipart("/api/evidences").file(new MockMultipartFile("file", "a.jpg", "image/jpeg", bytes))
+                .param("subject", subject);
+        if (damageItemNo != null) request.param("damageItemNo", damageItemNo.toString());
+        return body(mvc.perform(request).andExpect(status().isCreated())).get("id").asLong();
+    }
+
+    private long draft(long disasterId, Long... photos) throws Exception {
+        clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
+        return body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON).content("""
+                {"disasterEventId": %d, "farmerId": "farmer-retake", "location": "서귀포시 남원읍 가상리 8",
+                 "region": "남원읍", "cropType": "노지감귤", "observedAt": "2026-12-07T08:00:00+09:00",
+                 "evidenceIds": %s}""".formatted(disasterId, List.of(photos)))).andExpect(status().isCreated()))
+                .path("report").path("id").asLong();
+    }
+
+    private JsonNode review(long reportId) throws Exception {
+        return body(mvc.perform(post("/api/reports/" + reportId + "/review")).andExpect(status().isOk()))
+                .path("analysis");
+    }
+
+    private void submit(long reportId) throws Exception {
+        mvc.perform(post("/api/reports/" + reportId + "/submit")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.report.status").value("SUBMITTED"));
+    }
+
+    private ResultActions edit(long reportId, String json) throws Exception {
+        return mvc.perform(patch("/api/reports/" + reportId).contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private ResultActions replace(long reportId, List<Long> added, List<Long> replaced) throws Exception {
+        return edit(reportId, "{\"evidenceIds\": %s, \"replacedEvidenceIds\": %s}".formatted(added, replaced));
+    }
+
+    private static void rejected(ResultActions result, int status, String code) throws Exception {
+        result.andExpect(status().is(status)).andExpect(jsonPath("$.code").value(code));
+    }
+
+    private List<Long> currentPhotos(long reportId) throws Exception {
+        return evidenceIds(body(mvc.perform(get("/api/reports/" + reportId))).path("initialObservation"));
+    }
+
+    private static List<Long> evidenceIds(JsonNode observation) {
+        return observation.path("evidences").valueStream().map(photo -> photo.path("id").asLong()).toList();
+    }
+
+    private static List<Long> ids(JsonNode array) {
+        return array.valueStream().map(JsonNode::asLong).toList();
+    }
+
+    private JsonNode lastRequest(String path) {
+        return mapper.readTree(REQUESTS.get(path));
     }
 
     private JsonNode body(ResultActions result) throws Exception {
@@ -252,33 +424,9 @@ class AiContractTest {
                 String path = exchange.getRequestURI().getPath();
                 String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 REQUESTS.put(path, request);
-                String response = switch (path) {
-                    case "/ai/photo-check" -> photoPreviewResponse(request);
-                    case "/ai/review" -> REVIEW_CALLS.incrementAndGet() == 1
-                            ? """
-                              {"success": false, "report_id": null, "result": null, "next_action": "MANUAL_INPUT",
-                               "errors": [{"code": "LLM_TIMEOUT", "message": "분석 시간이 초과되었습니다.", "field": null}],
-                               "mode": "live"}"""
-                            : """
-                              {"success": true, "report_id": "x", "result": {
-                                  "observed_damage": [],
-                                  "missing_evidence": [{"type":"WHOLE_TREE","label":"나무 전체","reason":"추가 확인","damage_item_no":4}],
-                                  "guidance": [{"target":"WHOLE_TREE","instruction":"나무 전체를 찍어 주세요.","damage_item_no":4}],
-                                  "evidence_quality": [{"evidence_id":"%s","crop_identifiable":"GOOD","focus":"GOOD",
-                                      "brightness":"GOOD","coverage":"POOR","overall":"GOOD","note":null}]},
-                               "next_action": "READY_TO_SUBMIT", "errors": [], "mode": "live"}"""
-                                .formatted(new ObjectMapper().readTree(request).path("observation")
-                                        .path("evidences").path(0).path("evidence_id").asString());
-                    case "/ai/temporal" -> {
-                        String firstPrevious = request.replaceAll("(?s).*\"previous_observations\":\\[\\{\"observation_id\":\"(\\d+)\".*", "$1");
-                        yield """
-                              {"success": true, "report_id": "x",
-                               "result": {"compared_observation_ids": ["%s"], "supplement_recommended": false},
-                               "next_action": "CREATE_SUPPLEMENT_DRAFT", "errors": [], "mode": "live"}"""
-                                .formatted(firstPrevious);
-                    }
-                    default -> "{\"success\": false, \"errors\": []}";
-                };
+                CALLS.incrementAndGet();
+                String response = "/ai/review".equals(path) ? reviewResponse(request)
+                        : "{\"success\": false, \"errors\": []}";
                 byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, bytes.length);
@@ -291,21 +439,45 @@ class AiContractTest {
             throw new UncheckedIOException(e);
         }
     }
-    private static String photoPreviewResponse(String request) {
-        JsonNode input = new ObjectMapper().readTree(request);
-        if ("DAMAGE_ZONE".equals(input.path("subject").asString())) {
+
+    /** AI 계약 v0.9의 사진별 판정을 흉내 낸다. 넘겨받은 분석은 그대로 쓰고, 흐린 사진은 다시 찍게 한다. */
+    private static String reviewResponse(String body) {
+        if (FAIL_NEXT_REVIEW.getAndSet(false)) {
             return """
-                    {"success": false, "mode": "live", "result": null, "next_action": "MANUAL_INPUT",
-                     "errors": [{"code": "LLM_TIMEOUT", "message": "분석 시간이 초과되었습니다.", "field": null}]}
-                    """;
+                    {"success": false, "report_id": null, "result": null, "next_action": "MANUAL_INPUT",
+                     "errors": [{"code": "LLM_TIMEOUT", "message": "분석 시간이 초과되었습니다.", "field": null}],
+                     "mode": "live"}""";
         }
-        ObjectNode result = new ObjectMapper().createObjectNode();
-        switch (input.path("subject").asString()) {
-            case "CLOSE_UP" -> result.put("status", "SUITABLE").put("message", "피해 부위가 잘 보여요.");
-            case "FIELD_OVERVIEW" -> result.put("status", "RETAKE").put("message", "밭 전경을 넓게 찍어 주세요.");
-            default -> result.put("status", "UNEXPECTED").put("message", "확인할 수 없는 결과");
+        ObjectMapper json = new ObjectMapper();
+        ObjectNode response = json.createObjectNode().put("success", true).put("report_id", "x").put("mode", "live");
+        response.putArray("errors");
+        ObjectNode result = response.putObject("result");
+        for (String field : List.of("observed_damage", "satisfied_evidence", "missing_evidence", "guidance", "review_items")) {
+            result.putArray(field);
         }
-        return new ObjectMapper().createObjectNode().put("success", true).put("mode", "live")
-                .put("report_id", input.path("check_id").asString()).set("result", result).toString();
+        result.put("farmer_message", "신고 내용을 확인해 주세요.").putObject("consistency")
+                .put("status", "UNCLEAR").put("explanation", "현장 확인이 필요합니다.");
+        var photos = result.putArray("photos");
+        boolean retake = false;
+        for (JsonNode evidence : json.readTree(body).path("observation").path("evidences")) {
+            ObjectNode photo;
+            if (evidence.has("photo_analysis")) {
+                photo = ((ObjectNode) evidence.path("photo_analysis").deepCopy()).put("reused", true);
+            } else {
+                boolean blurry = evidence.path("image_url").asString().endsWith(BLURRY_BASE64);
+                photo = json.createObjectNode().put("evidence_id", evidence.path("evidence_id").asString())
+                        .put("subject", evidence.path("subject").asString())
+                        .put("status", blurry ? "RETAKE" : "SUITABLE").put("focus", blurry ? "POOR" : "GOOD")
+                        .put("subject_match", "MATCH").put("crop_identifiable", "GOOD")
+                        .put("brightness", "GOOD").put("coverage", "GOOD")
+                        .put("message", blurry ? "초점을 맞춰 다시 찍어 주세요." : null).put("reused", false);
+                photo.putArray("findings");
+                var issues = photo.putArray("issues");
+                if (blurry) issues.add("FOCUS");
+            }
+            retake |= "RETAKE".equals(photo.path("status").asString());
+            photos.add(photo);
+        }
+        return response.put("next_action", retake ? "RETAKE_PHOTOS" : "READY_TO_SUBMIT").toString();
     }
 }

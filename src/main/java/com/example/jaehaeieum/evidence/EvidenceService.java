@@ -81,16 +81,6 @@ public class EvidenceService {
         return contentType;
     }
 
-    /** 신고 전 확인용 사진. 시도한 파일은 저장소에 남기지 않는다. */
-    public String toDataUrl(MultipartFile photo) {
-        String type = validatePhoto(photo);
-        try {
-            return "data:" + type + ";base64," + Base64.getEncoder().encodeToString(photo.getBytes());
-        } catch (IOException e) {
-            throw ApiException.badRequest("UNREADABLE_PHOTO", "사진을 읽지 못했습니다. 다시 골라 주세요.");
-        }
-    }
-
     public Evidence get(Long id) {
         return repository.findById(id).orElseThrow(() -> ApiException.notFound("사진", id));
     }
@@ -124,13 +114,41 @@ public class EvidenceService {
         return ids.stream().map(found::get).toList();
     }
 
+    /**
+     * 초안의 사진을 새 사진으로 대체한다. 이전 사진은 파일과 기록을 남기고 관찰의 현재 사진에서만 뺀다.
+     * 새 사진은 이어서 attach로 연결한다. 이미 끝난 대체를 같은 내용으로 다시 요청하면 아무것도 바꾸지 않는다.
+     */
+    @Transactional
+    public void replace(Collection<Long> replacedIds, Collection<Long> newIds, Long observationId) {
+        if (replacedIds == null || replacedIds.isEmpty()) return;
+        var oldIds = new LinkedHashSet<>(replacedIds);
+        var added = new LinkedHashSet<>(newIds == null ? List.<Long>of() : newIds);
+        if (oldIds.stream().anyMatch(added::contains)) {
+            throw ApiException.badRequest("INVALID_REPLACEMENT", "같은 사진을 새 사진과 대체할 사진으로 함께 보낼 수 없습니다.");
+        }
+        findByObservation(observationId).forEach(current -> added.remove(current.getId()));
+        List<Evidence> old = oldIds.stream().map(this::get).toList();
+        if (old.stream().anyMatch(evidence -> !observationId.equals(evidence.getObservationId()))) {
+            throw ApiException.badRequest("EVIDENCE_NOT_IN_DRAFT", "이 신고 초안에 없는 사진은 대체할 수 없습니다.");
+        }
+        if (old.stream().anyMatch(evidence -> evidence.getReplacedAt() != null)) {
+            if (added.isEmpty() && old.stream().allMatch(evidence -> evidence.getReplacedAt() != null)) return;
+            throw ApiException.conflict("EVIDENCE_REPLACED", "이미 다른 사진으로 대체된 사진입니다. 신고 초안을 다시 확인해 주세요.");
+        }
+        if (added.size() < old.size()) {
+            throw ApiException.badRequest("REPLACEMENT_REQUIRED", "대체할 사진마다 새 사진을 함께 보내 주세요.");
+        }
+        old.forEach(evidence -> evidence.markReplaced(clock.now()));
+    }
+
+    /** 관찰의 현재 사진. 대체된 사진은 빼고, 대체된 사진도 ID로는 계속 조회할 수 있다. */
     public List<Evidence> findByObservation(Long observationId) {
-        return repository.findByObservationIdOrderByIdAsc(observationId);
+        return repository.findByObservationIdAndReplacedAtIsNullOrderByIdAsc(observationId);
     }
 
     public Map<Long, List<Evidence>> findByObservations(Collection<Long> observationIds) {
         if (observationIds.isEmpty()) return Map.of();
-        return repository.findByObservationIdInOrderByIdAsc(observationIds).stream()
+        return repository.findByObservationIdInAndReplacedAtIsNullOrderByIdAsc(observationIds).stream()
                 .collect(Collectors.groupingBy(Evidence::getObservationId));
     }
 }

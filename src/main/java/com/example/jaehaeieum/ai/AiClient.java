@@ -18,7 +18,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 모든 AI 호출이 지나는 공통 Client. 저장과 분리해서 쓰고, 실패하면 AiCallException을 던진다.
- * 요청·응답 형식은 jaehae-ieum-ai 저장소의 docs/api-contract.md (v0.2)를 따른다. JSON은 snake_case다.
+ * 요청·응답 형식은 jaehae-ieum-ai 저장소의 docs/api-contract.md를 따른다. JSON은 snake_case다.
  */
 @Component
 @EnableConfigurationProperties(AiProperties.class)

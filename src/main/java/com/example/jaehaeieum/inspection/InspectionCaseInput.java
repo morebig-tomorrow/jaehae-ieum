@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Builds the v0.5 AI input shared by planning and document generation. */
+/** 조사 계획과 조사대장이 함께 쓰는 AI 입력. AI 계약 v0.6부터 추가 관찰(FOLLOW_UP)은 보내지 않는다. */
 @Component
 public class InspectionCaseInput {
     private final ObjectMapper mapper;
@@ -31,11 +31,13 @@ public class InspectionCaseInput {
         ObjectNode request = mapper.createObjectNode();
         request.set("report", report(timeline.report(), disaster));
         var observations = request.putArray("observations");
-        timeline.entries().forEach(entry -> observations.add(observation(entry.observation(), timeline.report())));
+        timeline.entries().stream().map(entry -> entry.observation())
+                .filter(observation -> observation.observationType() == ObservationType.INITIAL)
+                .forEach(observation -> observations.add(observation(observation)));
         return request;
     }
 
-    public ObjectNode report(ReportResponse report, DisasterEvent disaster) {
+    private ObjectNode report(ReportResponse report, DisasterEvent disaster) {
         ObjectNode payload = mapper.createObjectNode();
         payload.put("report_id", report.reportNumber());
         payload.put("disaster_event_id", disaster.getId().toString());
@@ -52,7 +54,7 @@ public class InspectionCaseInput {
         return payload;
     }
 
-    public ObjectNode observation(ObservationResponse observation, ReportResponse report) {
+    private ObjectNode observation(ObservationResponse observation) {
         ObjectNode node = mapper.createObjectNode();
         node.put("observation_id", observation.id().toString());
         node.put("observation_type", observation.observationType().name());
@@ -60,16 +62,12 @@ public class InspectionCaseInput {
         node.put("submitted_at", observation.submittedAt() == null ? null : observation.submittedAt().toString());
         node.put("description", observation.description());
         node.set("symptoms", mapper.valueToTree(observation.symptoms()));
-        var estimates = node.putArray("item_estimates");
-        for (var estimate : estimates(observation, report)) {
-            estimates.addObject().put("item_no", estimate.itemNo())
-                    .set("reported_quantity", quantity(estimate.reportedQuantity()));
-        }
         var evidence = node.putArray("evidences");
         observation.evidences().forEach(item -> evidence.add(photo(item.id())));
         return node;
     }
 
+    /** 조사대장에 적는 추가 관찰의 항목별 신고인 추정값. AI에는 보내지 않는다. */
     public List<ItemEstimate> estimates(ObservationResponse observation, ReportResponse report) {
         if (observation.observationType() == ObservationType.FOLLOW_UP && observation.itemEstimates().isEmpty()
                 && observation.estimatedDamageAreaM2() != null && report.damageItems().size() == 1) {

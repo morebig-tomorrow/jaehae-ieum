@@ -15,7 +15,7 @@ import com.example.jaehaeieum.global.ApiException;
 
 /**
  * 증거 사진. 업로드 직후에는 어느 관찰에도 붙지 않고, 신고 작성이나 추가 관찰 때 연결된다.
- * 한 번 연결된 사진은 다른 관찰로 옮기지 않는다.
+ * 한 번 연결된 사진은 다른 관찰로 옮기지 않는다. 초안에서 새 사진으로 대체해도 파일과 기록은 남긴다.
  */
 @Entity
 @Table(name = "evidence")
@@ -78,7 +78,21 @@ public class Evidence {
         if (this.observationId != null && !this.observationId.equals(observationId)) {
             throw ApiException.conflict("EVIDENCE_ALREADY_ATTACHED", "이미 다른 관찰에 연결된 사진입니다: " + id);
         }
+        if (replacedAt != null) {
+            throw ApiException.conflict("EVIDENCE_REPLACED", "이미 다른 사진으로 대체된 사진입니다. 새로 올려 주세요: " + id);
+        }
         this.observationId = observationId;
+    }
+
+    /** 초안에서 새 사진으로 대체한 시각. null이면 관찰의 현재 사진이다. */
+    private OffsetDateTime replacedAt;
+
+    void markReplaced(OffsetDateTime now) {
+        this.replacedAt = now;
+    }
+
+    public OffsetDateTime getReplacedAt() {
+        return replacedAt;
     }
 
     private Integer damageItemNo;

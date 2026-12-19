@@ -37,7 +37,7 @@ public class ObservationController {
         this.reports = reports;
     }
 
-    /** 추가 피해 기록. 분석은 이어서 POST /api/observations/{id}/analyze를 부른다. */
+    /** 추가 피해 관찰을 저장한다. */
     @PostMapping("/reports/{reportId}/observations")
     public ResponseEntity<ObservationResponse> add(@PathVariable Long reportId,
             @Valid @RequestBody CreateObservationRequest request,

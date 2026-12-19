@@ -1,6 +1,5 @@
 package com.example.jaehaeieum.ai;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,9 +15,6 @@ import tools.jackson.databind.node.ObjectNode;
  * 요청에 들어온 ID만 근거로 쓰고, 면적 증가율 같은 수치는 만들지 않는다.
  */
 public class FixtureAiClient extends AiClient {
-
-    /** 최초 신고에 있어야 할 기본 촬영 대상 */
-    private static final List<String> REQUIRED_SUBJECTS = List.of("CLOSE_UP", "FIELD_OVERVIEW");
 
     private final ObjectMapper mapper;
 
@@ -38,13 +34,10 @@ public class FixtureAiClient extends AiClient {
 
     private Response respond(AiAgent agent, ObjectNode request) {
         return switch (agent) {
-            case PHOTO_CHECK -> new Response(mapper.createObjectNode()
-                    .put("status", "SUITABLE").put("message", "선택한 대상이 잘 보여요."), "READY_TO_SUBMIT");
             case REVIEW -> review(request);
-            case TEMPORAL -> temporal(request);
+            case TEMPORAL -> throw new AssertionError("시점 비교는 더 이상 AI를 부르지 않는다");
             case PLAN -> plan(request);
             case DOCUMENT -> document(request);
-            case MONITOR -> monitor();
         };
     }
 
@@ -59,11 +52,15 @@ public class FixtureAiClient extends AiClient {
             finding(observed.addObject(), "과피 상처", "과피 표면에 우박 충격으로 보이는 상처가 관찰됨", "SUSPECTED", "AI_PHOTO",
                     List.of(ids.get(0)));
         }
-        ArrayNode quality = result.putArray("evidence_quality");
-        for (String id : ids) {
-            quality.addObject().put("evidence_id", id).put("crop_identifiable", "GOOD").put("focus", "GOOD")
-                    .put("brightness", "GOOD").put("coverage", "POOR").put("overall", "GOOD")
-                    .putNull("note");
+        ArrayNode photos = result.putArray("photos");
+        for (JsonNode e : evidences) {
+            ObjectNode photo = photos.addObject().put("evidence_id", e.path("evidence_id").asString())
+                    .put("subject", e.path("subject").asString()).put("subject_match", "MATCH")
+                    .put("crop_identifiable", "GOOD").put("focus", "GOOD").put("brightness", "GOOD")
+                    .put("coverage", "GOOD").put("status", "SUITABLE").putNull("message")
+                    .put("reused", e.has("photo_analysis"));
+            photo.putArray("issues");
+            photo.putArray("findings");
         }
         ObjectNode consistency = result.putObject("consistency");
         consistency.put("status", "UNCLEAR");
@@ -73,7 +70,8 @@ public class FixtureAiClient extends AiClient {
         ArrayNode satisfied = result.putArray("satisfied_evidence");
         ArrayNode missing = result.putArray("missing_evidence");
         ArrayNode guidance = result.putArray("guidance");
-        for (String subject : REQUIRED_SUBJECTS) {
+        for (JsonNode required : request.path("required_subjects")) {
+            String subject = required.asString();
             if (subjects.contains(subject)) {
                 ArrayNode matched = satisfied.addObject().put("type", subject).put("label", label(subject))
                         .putArray("evidence_ids");
@@ -91,75 +89,7 @@ public class FixtureAiClient extends AiClient {
                 : "사진을 더 찍어 주시면 확인이 빨라집니다. 촬영이 어렵다면 사유를 적고 그대로 제출해도 됩니다.");
         ArrayNode reviewItems = result.putArray("review_items");
         reviewItem(reviewItems.addObject(), "피해 면적 실측", "신고 면적은 농민 추정값입니다.", ids);
-        result.put("recheck_recommended", true);
         return new Response(result, missing.isEmpty() ? "READY_TO_SUBMIT" : "REQUEST_MORE_EVIDENCE");
-    }
-
-    private Response temporal(ObjectNode request) {
-        JsonNode previous = request.path("previous_observations");
-        JsonNode current = request.path("current_observation");
-        List<String> previousEvidenceIds = new ArrayList<>();
-        Set<String> previousSubjects = new LinkedHashSet<>();
-        ArrayNode comparedIds = mapper.createArrayNode();
-        for (JsonNode o : previous) {
-            comparedIds.add(o.path("observation_id").asString());
-            previousEvidenceIds.addAll(ids(o.path("evidences")));
-            previousSubjects.addAll(subjects(o.path("evidences")));
-        }
-        List<String> currentEvidenceIds = ids(current.path("evidences"));
-        Set<String> currentSubjects = subjects(current.path("evidences"));
-
-        ObjectNode result = mapper.createObjectNode();
-        result.put("current_observation_id", current.path("observation_id").asString());
-        result.set("compared_observation_ids", comparedIds);
-
-        ArrayNode added = result.putArray("new_observations");
-        if (!currentEvidenceIds.isEmpty()) {
-            finding(added.addObject(), "변색·부패 의심", "과피 변색과 부패 의심 증상이 관찰됨", "SUSPECTED", "AI_PHOTO",
-                    List.of(currentEvidenceIds.get(0)));
-        }
-        for (JsonNode symptom : current.path("symptoms")) {
-            finding(added.addObject(), symptom.asString(), "농민이 신고한 증상", "SUSPECTED", "FARMER_REPORT", List.of());
-        }
-        ArrayNode persistent = result.putArray("persistent_observations");
-        if (!previousEvidenceIds.isEmpty() && !currentEvidenceIds.isEmpty()) {
-            finding(persistent.addObject(), "과피 상처", "과피 상처가 이어서 관찰됨", "OBSERVED", "AI_PHOTO",
-                    List.of(previousEvidenceIds.get(0), currentEvidenceIds.get(0)));
-        }
-
-        boolean sameSubject = currentSubjects.stream().anyMatch(s -> !"UNKNOWN".equals(s) && previousSubjects.contains(s));
-        String comparability = previousEvidenceIds.isEmpty() || currentEvidenceIds.isEmpty() ? "UNKNOWN"
-                : sameSubject ? "SAME" : "UNKNOWN";
-        ArrayNode comparison = result.putArray("comparison");
-        comparison.addObject().put("item", "과피 상처").put("before", "관찰됨").put("after", "관찰됨")
-                .put("change", "SAME".equals(comparability) ? "PERSISTENT" : "NOT_COMPARABLE").putArray("evidence_ids");
-        result.put("comparability", comparability);
-        result.put("comparability_reason", "SAME".equals(comparability)
-                ? "같은 촬영 대상의 사진이 있습니다."
-                : "촬영 대상이 같다고 확인할 수 없어 피해 범위 변화를 비교할 수 없습니다.");
-        ArrayNode uncertainty = result.putArray("uncertainty");
-        uncertainty.add("부패 여부는 현장 확인이 필요합니다.");
-
-        BigDecimal before = latestArea(previous, request.path("report").path("damage_items").path(0).path("reported_quantity").path("value"));
-        BigDecimal after = decimal(current.path("item_estimates").path(0).path("reported_quantity").path("value"));
-        boolean areaIncreased = before != null && after != null && after.compareTo(before) > 0;
-        boolean supplement = areaIncreased || !currentEvidenceIds.isEmpty();
-        ArrayNode reviewItems = result.putArray("review_items");
-        reviewItem(reviewItems.addObject(), "추가 피해 범위 실측", "농민 추정 면적 변화는 현장 측정으로 확인해야 합니다.",
-                currentEvidenceIds);
-        result.put("supplement_recommended", supplement);
-        result.put("supplement_reason", areaIncreased ? "농민 추정 피해 면적이 늘었습니다." : "새 증상이 기록되었습니다.");
-        ObjectNode area = result.putArray("area_changes").addObject();
-        area.put("damage_item_no", 1);
-        area.putObject("before").put("value", before).put("unit", "㎡");
-        area.putObject("after").put("value", after).put("unit", "㎡");
-        area.put("increased", areaIncreased);
-        area.put("source", "FARMER_ESTIMATE");
-        area.put("is_official", false);
-        ArrayNode all = result.putArray("evidence_ids");
-        previousEvidenceIds.forEach(all::add);
-        currentEvidenceIds.forEach(all::add);
-        return new Response(result, supplement ? "CREATE_SUPPLEMENT_DRAFT" : "RECORD_ONLY");
     }
 
     private Response plan(ObjectNode request) {
@@ -182,43 +112,19 @@ public class FixtureAiClient extends AiClient {
         result.put("complexity", "MEDIUM");
         result.put("complexity_reason", "추가 피해 확인 항목이 있습니다.");
         result.put("estimated_minutes", 60);
-        result.putArray("priority_reasons").addObject().put("type", "DAMAGE_EXPANSION")
+        result.putArray("priority_reasons").addObject().put("type", "NEEDS_CONFIRMATION")
                 .put("description", "최초 신고 이후 추가 피해가 기록되었습니다.").putArray("evidence_ids");
         return new Response(result, "READY_FOR_ALLOCATION");
     }
 
     private Response document(ObjectNode request) {
         ObjectNode result = mapper.createObjectNode();
-        boolean register = "INSPECTION_REGISTER".equals(request.path("document_type").asString(""));
-        if (!register) {
-            result.put("change_summary", "최초 신고 이후 변색과 부패 의심 증상이 추가로 기록되었습니다.");
-        }
-        ArrayNode opinion = result.putArray("opinion");
-        opinion.addObject().put("text", "사진에서 과피 상처와 변색이 관찰됩니다.").put("basis", "PHOTO_OBSERVED")
-                .putArray("evidence_ids");
-        if (register) {
-            result.putArray("unconfirmed_items");
-        } else {
-            result.put("recommendation", "현장조사 때 추가 피해 구역의 범위를 실측해 주세요.");
-        }
+        result.putArray("opinion").addObject().put("text", "사진에서 과피 상처가 관찰됩니다.")
+                .put("basis", "PHOTO_OBSERVED").putArray("evidence_ids");
+        result.putArray("unconfirmed_items");
         result.putArray("evidence_ids");
         result.put("disclaimer", "이 문서는 AI가 만든 초안이며 공식 피해 판정이 아닙니다.");
         return new Response(result, "AWAIT_OFFICER_REVIEW");
-    }
-
-    private Response monitor() {
-        ObjectNode result = mapper.createObjectNode();
-        result.put("monitoring_required", true);
-        result.put("reason", "우박 피해 과실은 며칠 뒤 변색과 부패가 나타날 수 있습니다.");
-        ArrayNode checkpoints = result.putArray("checkpoints");
-        ObjectNode day3 = checkpoints.addObject().put("day", 3);
-        day3.putArray("tasks").add("기존 과실 상태 확인");
-        day3.putArray("photo_targets").add("CLOSE_UP");
-        ObjectNode day5 = checkpoints.addObject().put("day", 5);
-        day5.putArray("tasks").add("동일 농지 전경, 추가 증상 확인");
-        day5.putArray("photo_targets").add("FIELD_OVERVIEW");
-        result.put("disclaimer", "재관찰 안내이며 공식 판정이 아닙니다.");
-        return new Response(result, "SCHEDULE_MONITORING");
     }
 
     private static void finding(ObjectNode node, String phenomenon, String description, String certainty,
@@ -255,19 +161,6 @@ public class FixtureAiClient extends AiClient {
             case "FIELD_OVERVIEW" -> "농지 입구에서 경작지 전체가 보이게 촬영해 주세요.";
             default -> "피해가 잘 보이게 촬영해 주세요.";
         };
-    }
-
-    private static BigDecimal latestArea(JsonNode previous, JsonNode fallback) {
-        BigDecimal latest = decimal(fallback);
-        for (JsonNode o : previous) {
-            BigDecimal value = decimal(o.path("item_estimates").path(0).path("reported_quantity").path("value"));
-            if (value != null) latest = value;
-        }
-        return latest;
-    }
-
-    private static BigDecimal decimal(JsonNode node) {
-        return node != null && node.isNumber() ? node.decimalValue() : null;
     }
 
     private static List<String> ids(JsonNode evidences) {
