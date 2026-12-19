@@ -38,6 +38,8 @@ public class FixtureAiClient extends AiClient {
 
     private Response respond(AiAgent agent, ObjectNode request) {
         return switch (agent) {
+            case PHOTO_CHECK -> new Response(mapper.createObjectNode()
+                    .put("status", "SUITABLE").put("message", "선택한 대상이 잘 보여요."), "READY_TO_SUBMIT");
             case REVIEW -> review(request);
             case TEMPORAL -> temporal(request);
             case PLAN -> plan(request);

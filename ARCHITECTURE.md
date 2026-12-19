@@ -136,7 +136,7 @@ SupplementReviewStatus:  PENDING -> ACCEPTED / DEFERRED / NEEDS_REVIEW
 
 ### 최초 신고
 
-초안을 만들기 전 `POST /api/evidences/check`에 사진 한 장, `disasterEventId`, `subject`를 multipart로 보낸다. 백엔드는 기존 `/ai/review` 결과에서 선택한 촬영 대상과 사진 품질을 확인해 `SUITABLE`, `RETAKE`, `UNAVAILABLE` 중 하나와 안내 문구를 돌려준다. 이때 신고, 사진 파일, 분석 이력은 생성하지 않는다. 초안을 만들 때 최종 선택한 사진만 기존 업로드 API로 저장한다.
+초안을 만들기 전 `POST /api/evidences/check`에 사진 한 장, `disasterEventId`, `subject`를 multipart로 보낸다. 백엔드는 [AI 계약 v0.7](https://github.com/morebig-tomorrow/jaehae-ieum-ai/pull/17)의 `/ai/photo-check`에 확인 ID, 재해 유형·이름, 촬영 대상과 사진 data URL을 전달한다. `SUITABLE` 또는 `RETAKE`와 AI 안내 문구를 반환하며, 실패하거나 응답 형식이 맞지 않으면 `UNAVAILABLE`을 반환한다. 초안 전 사진 확인에서는 신고, 사진 파일, 분석 이력을 생성하지 않는다. 초안을 만들 때 최종 선택한 사진만 기존 업로드 API로 저장하고, 초안 이후에는 `/ai/review`로 신고와 사진을 검토한다.
 
 1. 웹에서 `POST /evidences` 로 사진을 올리고 `POST /reports` 로 초안과 초기 Observation을 만든다. 등록 농지가 한 곳이면 주소, 권역, 작물, 경작 면적을 가져온다. 여러 곳이면 농민이 초안에서 해당 농지를 고른다. 새 사진 초안의 최초 관찰 시각은 앱에 사진을 기록한 시각이다. 사진 자체의 촬영 시각은 별도로 보존하며 알 수 없으면 비워 둔다.
 2. `POST /reports/{id}/review`: 필수 입력은 백엔드가 검증하고, 사진은 `/ai/review` 가 분석한다. 결과는 AIAnalysis로 저장한다.
@@ -218,6 +218,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 
 | API | 실행 시점 / 우선순위 | 요청 | result 주요 필드 | next_action |
 |---|---|---|---|---|
+| POST /ai/photo-check | 초안 작성 전 사진 한 장 확인 / P0 | `check_id`, `disaster_type`, `disaster_name`, `subject`, `image_url` | status(SUITABLE / RETAKE), message. `facility_name`은 AI 계약에서 선택이며 현재 전송하지 않음 | READY_TO_SUBMIT / REQUEST_MORE_EVIDENCE |
 | POST /ai/review | 신고서 AI 검토, 재검토 / P0 | `report`, `observation`(최초 관찰, 사진 포함) | observed_damage[], evidence_quality[](사진별), consistency, satisfied_evidence[], missing_evidence[], guidance[], farmer_message, review_items[], recheck_recommended | REQUEST_MORE_EVIDENCE / READY_TO_SUBMIT |
 | POST /ai/temporal | 추가 관찰 제출 / P0 | `report`, `previous_observations[]`(최초 신고 포함, 시간순), `current_observation` | current_observation_id, compared_observation_ids[], new_observations[], persistent_observations[], comparison[], comparability(SAME / DIFFERENT / UNKNOWN), uncertainty[], review_items[], supplement_recommended, area_changes[](항목별 신고인 추정값, is_official=false), evidence_ids[] | CREATE_SUPPLEMENT_DRAFT / RECORD_ONLY |
 | POST /ai/plan | 신고 접수, 자료 갱신, 현장조사 준비 / P0 | `report`, `observations[]`, 검토·비교 결과, waiting_days, admin_urgent | history_summary, checklist[](item_id C-01~C-04 공통, S-01~ 사례별), complexity(LOW / MEDIUM / HIGH), estimated_minutes, priority_reasons[] | READY_FOR_ALLOCATION |

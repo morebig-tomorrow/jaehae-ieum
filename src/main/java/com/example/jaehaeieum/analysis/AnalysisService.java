@@ -9,7 +9,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.stream.StreamSupport;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -87,77 +86,37 @@ public class AnalysisService {
 
     /** 사진 한 장의 촬영 적합성을 확인한다. 신고, 증거 파일, 분석 이력은 생성하지 않는다. */
     public PhotoCheckResponse checkPhoto(Long disasterEventId, PhotoSubject subject, MultipartFile photo) {
-        String expectedType = switch (subject) {
-            case CLOSE_UP, WHOLE_TREE, FIELD_OVERVIEW -> subject.name();
-            case DAMAGE_ZONE -> "MULTIPLE_ZONES";
+        switch (subject) {
+            case CLOSE_UP, WHOLE_TREE, FIELD_OVERVIEW, DAMAGE_ZONE -> { }
             default -> throw ApiException.badRequest("INVALID_PHOTO_SUBJECT", "확인할 촬영 대상을 선택해 주세요.");
-        };
+        }
         String imageUrl = evidenceService.toDataUrl(photo);
         DisasterEvent disaster = disasterEventService.get(disasterEventId);
-        String checkId = "PHOTO-CHECK-" + UUID.randomUUID();
-        String evidenceId = checkId + "-1";
-
-        ObjectNode request = mapper.createObjectNode();
-        request.set("report", disasterInput(disaster).put("report_id", checkId));
-        ObjectNode observation = request.putObject("observation")
-                .put("observation_id", checkId).put("observation_type", "INITIAL");
-        observation.putArray("evidences").addObject()
-                .put("evidence_id", evidenceId)
-                .put("image_url", imageUrl)
+        ObjectNode request = mapper.createObjectNode()
+                .put("check_id", "PHOTO-CHECK-" + UUID.randomUUID())
+                .put("disaster_type", disaster.getDisasterType())
+                .put("disaster_name", disaster.getName())
                 .put("subject", subject.name())
-                .put("source", "FARMER");
+                .put("image_url", imageUrl);
 
         try {
-            JsonNode result = aiClient.call(AiAgent.REVIEW, request).result();
-            return photoCheckResult(result, subject, expectedType, evidenceId);
+            JsonNode result = aiClient.call(AiAgent.PHOTO_CHECK, request).result();
+            JsonNode message = result.path("message");
+            if (message.isString() && !message.asString().isBlank()) {
+                switch (result.path("status").asString("")) {
+                    case "SUITABLE":
+                        return new PhotoCheckResponse(Status.SUITABLE, message.asString());
+                    case "RETAKE":
+                        return new PhotoCheckResponse(Status.RETAKE, message.asString());
+                    default:
+                        break;
+                }
+            }
         } catch (AiCallException e) {
-            return new PhotoCheckResponse(Status.UNAVAILABLE, "사진을 확인하지 못했어요. 다시 확인하거나 현재 사진으로 초안을 만들 수 있어요.");
+            // 사진 확인이 실패해도 사용자가 현재 사진으로 초안을 만들 수 있다.
         }
-    }
-
-    private static PhotoCheckResponse photoCheckResult(JsonNode result, PhotoSubject subject, String expectedType,
-            String evidenceId) {
-        JsonNode quality = StreamSupport.stream(result.path("evidence_quality").spliterator(), false)
-                .filter(item -> evidenceId.equals(item.path("evidence_id").asString()))
-                .findFirst().orElse(null);
-        if (quality == null) {
-            return new PhotoCheckResponse(Status.UNAVAILABLE, "사진 품질을 확인하지 못했어요. 다시 확인해 주세요.");
-        }
-        String focus = quality.path("focus").asString("");
-        String brightness = quality.path("brightness").asString("");
-        if ("POOR".equals(focus)) {
-            return new PhotoCheckResponse(Status.RETAKE, "사진이 흐릿해요. 촬영 대상을 눌러 초점을 맞춘 뒤 다시 찍어 주세요.");
-        }
-        if ("POOR".equals(brightness)) {
-            return new PhotoCheckResponse(Status.RETAKE, "밝기가 적절하지 않아요. 대상이 잘 보이는 밝은 곳에서 다시 찍어 주세요.");
-        }
-        boolean matchingFrame = StreamSupport.stream(result.path("satisfied_evidence").spliterator(), false)
-                .anyMatch(item -> expectedType.equals(item.path("type").asString()) && referencesPhoto(item, evidenceId));
-        if (!matchingFrame && subject == PhotoSubject.DAMAGE_ZONE && "GOOD".equals(quality.path("coverage").asString())) {
-            matchingFrame = StreamSupport.stream(result.path("observed_damage").spliterator(), false)
-                    .anyMatch(item -> "AI_PHOTO".equals(item.path("source").asString())
-                            && "OBSERVED".equals(item.path("certainty").asString()) && referencesPhoto(item, evidenceId));
-        }
-        if (matchingFrame && "GOOD".equals(focus) && "GOOD".equals(brightness)) {
-            return new PhotoCheckResponse(Status.SUITABLE, "선택한 대상이 잘 보여요. 이 사진을 초안에 사용할 수 있어요.");
-        }
-
-        String guidance = StreamSupport.stream(result.path("guidance").spliterator(), false)
-                .filter(item -> expectedType.equals(item.path("target").asString()))
-                .map(item -> item.path("instruction").asString(""))
-                .filter(text -> !text.isBlank())
-                .findFirst().orElseGet(() -> switch (subject) {
-                    case CLOSE_UP -> "피해 부위가 화면 가운데 또렷하게 보이도록 가까이에서 찍어 주세요.";
-                    case WHOLE_TREE -> "나무나 시설 전체가 화면에 들어오도록 한 걸음 뒤에서 찍어 주세요.";
-                    case FIELD_OVERVIEW -> "밭의 경계와 전체 모습이 함께 보이도록 넓게 찍어 주세요.";
-                    default -> "피해가 있는 구역과 주변의 멀쩡한 부분이 함께 보이도록 찍어 주세요.";
-                });
-        return new PhotoCheckResponse(Status.RETAKE, guidance);
-    }
-
-    private static boolean referencesPhoto(JsonNode result, String evidenceId) {
-        return StreamSupport.stream(result.path("evidence_ids").spliterator(), false)
-                .anyMatch(id -> evidenceId.equals(id.asString()));
+        return new PhotoCheckResponse(Status.UNAVAILABLE,
+                "사진을 확인하지 못했어요. 다시 확인하거나 현재 사진으로 초안을 만들 수 있어요.");
     }
 
     /** 신고서와 최초 관찰(사진 포함)을 /ai/review로 검토한다. 입력이 같으면 이전 결과를 그대로 돌려준다. */
