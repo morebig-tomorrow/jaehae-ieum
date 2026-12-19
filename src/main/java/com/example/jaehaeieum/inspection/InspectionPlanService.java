@@ -104,7 +104,7 @@ public class InspectionPlanService {
                         continue;
                     }
                     switch (analysis.agentType()) {
-                        case REVIEW -> request.set("review_result", analysis.result());
+                        case REVIEW -> request.set("review_result", reviewForPlan(analysis.result()));
                         case TEMPORAL -> comparisons.add(analysis.result());
                         default -> { }
                     }
@@ -161,6 +161,24 @@ public class InspectionPlanService {
 
     private long latestObservation(TimelineResponse timeline) {
         return timeline.entries().stream().mapToLong(entry -> entry.observation().id()).max().orElse(0);
+    }
+
+    private JsonNode reviewForPlan(JsonNode review) {
+        if (!(review instanceof ObjectNode result) || !result.path("guidance").isArray()) {
+            return review;
+        }
+        ObjectNode compatible = result.deepCopy();
+        var guidance = compatible.putArray("guidance");
+        for (var item : result.path("guidance")) {
+            String target = item.path("target").asString("");
+            int itemNo = item.path("damage_item_no").asInt(0);
+            if (!target.isBlank() && result.path("missing_evidence").valueStream()
+                    .anyMatch(missing -> target.equals(missing.path("type").asString())
+                            && itemNo == missing.path("damage_item_no").asInt(0))) {
+                guidance.add(item);
+            }
+        }
+        return compatible;
     }
 
     private boolean invalidEvidence(JsonNode items, Set<String> allowed) {

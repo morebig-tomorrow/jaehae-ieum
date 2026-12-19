@@ -12,7 +12,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * AI Service가 준비되기 전 병렬 개발용 고정 응답. 결과 모양은 AI 계약 v0.5를 따르고, 내용은 시연 사례(노지감귤 우박)에 맞췄다.
+ * AI Service가 준비되기 전 병렬 개발용 고정 응답. 결과 모양은 AI 응답 계약을 따르고, 내용은 시연 사례(노지감귤 우박)에 맞췄다.
  * 요청에 들어온 ID만 근거로 쓰고, 면적 증가율 같은 수치는 만들지 않는다.
  */
 public class FixtureAiClient extends AiClient {
@@ -62,8 +62,8 @@ public class FixtureAiClient extends AiClient {
         ArrayNode quality = result.putArray("evidence_quality");
         for (String id : ids) {
             quality.addObject().put("evidence_id", id).put("crop_identifiable", "GOOD").put("focus", "GOOD")
-                    .put("brightness", "GOOD").put("coverage", "POOR").put("overall", "POOR")
-                    .put("note", "피해 범위가 화면에 다 담기지 않았습니다.");
+                    .put("brightness", "GOOD").put("coverage", "POOR").put("overall", "GOOD")
+                    .putNull("note");
         }
         ObjectNode consistency = result.putObject("consistency");
         consistency.put("status", "UNCLEAR");
@@ -82,8 +82,8 @@ public class FixtureAiClient extends AiClient {
                 }
             } else {
                 missing.addObject().put("type", subject).put("label", label(subject))
-                        .put("reason", label(subject) + " 사진이 없습니다.");
-                guidance.addObject().put("target", subject).put("instruction", instruction(subject));
+                        .put("reason", label(subject) + " 사진이 없습니다.").putNull("damage_item_no");
+                guidance.addObject().put("target", subject).put("instruction", instruction(subject)).putNull("damage_item_no");
             }
         }
         result.put("farmer_message", missing.isEmpty()
