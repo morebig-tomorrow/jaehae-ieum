@@ -193,6 +193,25 @@ class ReportFlowTest {
     }
 
     @Test
+    void 농민별_신고_목록은_자기_신고만_최신순으로_준다() throws Exception {
+        clock.setNow(OffsetDateTime.parse("2026-12-07T10:00:00+09:00"));
+        long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
+        String template = "{\"disasterEventId\": %d, \"farmerId\": \"%s\"}";
+        long first = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
+                .content(template.formatted(disasterId, "farmer-list-a")))).get("report").get("id").asLong();
+        long second = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
+                .content(template.formatted(disasterId, "farmer-list-a")))).get("report").get("id").asLong();
+        mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
+                .content(template.formatted(disasterId, "farmer-list-b")));
+
+        JsonNode mine = body(mvc.perform(get("/api/farmers/farmer-list-a/reports")).andExpect(status().isOk()));
+        List<Long> mineIds = new java.util.ArrayList<>();
+        mine.forEach(report -> mineIds.add(report.get("id").asLong()));
+        assertThat(mineIds).containsExactly(second, first);
+        assertThat(mine.get(0).get("status").asString()).isEqualTo("DRAFT");
+    }
+
+    @Test
     void JPEG와_PNG가_아닌_사진은_받지_않는다() throws Exception {
         mvc.perform(multipart("/api/evidences")
                 .file(new MockMultipartFile("file", "photo.heic", "image/heic", new byte[] {1, 2, 3})))

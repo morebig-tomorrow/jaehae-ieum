@@ -14,7 +14,7 @@
 | DB | PostgreSQL | 기본 제안 |
 | 파일 저장 | Object Storage | 기본 제안 |
 | LLM | OpenAI 멀티모달(이미지 입력·구조화 출력) 모델. AI Service가 호출한다 | 공급자 확정, 모델 미정 |
-| 화면 | 농민·관리자·현장조사용 웹. 프론트 전담이 없어 백엔드 A/B가 구현 | 방식 미정 |
+| 화면 | Next.js(App Router) 웹. 별도 저장소 [jaehae-ieum-web](https://github.com/morebig-tomorrow/jaehae-ieum-web). 프론트 전담이 없어 백엔드 A/B가 구현 | 확정 |
 
 "기본 제안"과 "미정" 항목을 확정하면 이 표를 갱신한다.
 
