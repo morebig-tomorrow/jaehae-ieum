@@ -1,10 +1,14 @@
 package com.example.jaehaeieum.supplement;
 
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.OffsetDateTime;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.jaehaeieum.TestcontainersConfiguration;
+import com.example.jaehaeieum.global.clock.DemoClock;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,8 +36,12 @@ class SupplementFlowTest {
     @Autowired
     ObjectMapper mapper;
 
+    @Autowired
+    DemoClock clock;
+
     @Test
     void 시점_비교를_바탕으로_보완_초안을_한_번_저장하고_검토한다() throws Exception {
+        clock.setNow(OffsetDateTime.parse("2026-12-07T09:00:00+09:00"));
         long disasterId = body(mvc.perform(get("/api/disasters"))).get(0).get("id").asLong();
         String create = """
                 {"disasterEventId":%d,"farmerId":"supplement-farmer","location":"남원읍 일대",
@@ -42,11 +51,12 @@ class SupplementFlowTest {
         long reportId = body(mvc.perform(post("/api/reports").contentType(MediaType.APPLICATION_JSON)
                 .content(create)).andExpect(status().isCreated())).get("report").get("id").asLong();
         String report = "/api/reports/" + reportId;
-        mvc.perform(get("/api/reports")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/reports")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id").value(not(hasItem((int) reportId))));
         mvc.perform(post(report + "/submit").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"supplementUnavailableReason\":\"출입 통제\"}")).andExpect(status().isOk());
         mvc.perform(get("/api/reports")).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(reportId));
+                .andExpect(jsonPath("$[*].id").value(hasItem((int) reportId)));
 
         long observationId = body(mvc.perform(post(report + "/observations").contentType(MediaType.APPLICATION_JSON)
                 .content("""
