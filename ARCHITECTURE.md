@@ -155,13 +155,13 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 1. `GET /reports/{id}/inspection-plan`: `/ai/plan` 이 만든 최신 계획과 체크리스트를 조회한다.
 2. `POST /allocations` 로 배치안을 만들고, 관리자가 `POST /allocations/{id}/confirm` 으로 승인한다.
 3. `POST /reports/{id}/inspections/start`: 배정된 사건의 조사를 시작한다. `POST /reports/{id}/inspections`로 체크 결과, 측정 면적, 현장 사진을 등록한다.
-4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정한다.
+4. `POST /reports/{id}/documents`: 조사대장 초안을 만들고 버전을 저장한다. 담당자가 검토·수정하고 `POST /reports/{id}/documents/{documentId}/confirm`으로 최신 버전을 확인한다.
 
 신고 확정 이벤트로 초기 계획을 만든다. AI 호출 실패 시 공통 점검 항목 4개와 MEDIUM 가정값(60분)을 저장하고 실패 사유를 표시한다. 계획 생성에 반영한 마지막 관찰과 현재 기록을 비교해 추가 자료가 있으면 변경 필요를 보여준다. 조사 이후 제출된 자료는 계획을 갱신한 뒤에도 재검토 필요로 유지된다.
 
 현장조사 결과에 `inspectorName`, `inspectedAt`, `checklistResults`, `inspectedDamageAreaM2`, `evidenceIds`, `notes`, `damageScopeNote`, `relevanceNote`를 쓴다. 미측정 면적은 null로 저장한다. 현장 사진은 공통 업로드에서 받은 `INSPECTOR` 사진 ID로 연결하고 한 장을 여러 조사에 재사용하지 않는다.
 
-계획 갱신·시간 조정, 초안 의견 수정, 담당자 확인의 HTTP 경로는 팀 합의 전이다. 서비스에서 조사 시작·담당자 확인은 Report 상태 전이를 호출하고, 의견을 수정할 때는 새 문서 버전을 만든다. 조사대장 수치와 근거 ID는 생성 시점의 신고·관찰·현장 기록을 보존한다.
+계획 갱신·시간 조정과 초안 의견 수정의 HTTP 경로는 팀 합의 전이다. 서비스에서 조사 시작·담당자 확인은 Report 상태 전이를 호출하고, 의견을 수정할 때는 새 문서 버전을 만든다. 조사대장 수치와 근거 ID는 생성 시점의 신고·관찰·현장 기록을 보존한다.
 
 ## 6. API 목록
 
@@ -198,6 +198,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /reports/{id}/inspections | 현장조사 결과 등록. `Idempotency-Key` 지원 | B | 구현 |
 | POST | /reports/{id}/documents | 조사대장 초안 생성. `Idempotency-Key` 지원 | B | 구현 |
 | GET | /reports/{id}/documents | 조사대장 버전 조회. 최신 버전부터 반환 | B | 구현 |
+| POST | /reports/{id}/documents/{documentId}/confirm | 최신 버전 확인, Report를 CONFIRMED로 전이. 확인된 문서를 200으로 반환하며 재호출 시 확인 시각을 유지. 이전 버전은 409 | B | 구현 |
 
 오류 응답은 RFC 9457 ProblemDetail(`status`, `title`, `detail`)에 업무 오류 코드 `code` 를 더한다. 예: `MISSING_FIELDS`, `INVALID_AREA`, `REPORT_ALREADY_SUBMITTED`, `EVIDENCE_OR_REASON_REQUIRED`, `NOTHING_TO_COMPARE`.
 

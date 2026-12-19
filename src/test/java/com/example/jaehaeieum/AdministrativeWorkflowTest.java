@@ -20,7 +20,6 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
-import com.example.jaehaeieum.document.DocumentService;
 import com.example.jaehaeieum.global.clock.DemoClock;
 
 import tools.jackson.databind.JsonNode;
@@ -34,7 +33,6 @@ class AdministrativeWorkflowTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired DemoClock clock;
-    @Autowired DocumentService documents;
 
     @Test
     void 추가_피해를_보완하고_배치_승인부터_조사대장_확인까지_처리한다() throws Exception {
@@ -123,7 +121,20 @@ class AdministrativeWorkflowTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].version").value(1));
 
-        documents.confirm(reportId, documentId);
+        JsonNode latest = body(mvc.perform(post(register).header("Idempotency-Key", "workflow-register-v2"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.version").value(2)));
+        mvc.perform(post(register + "/" + documentId + "/confirm"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DOCUMENT_NOT_LATEST"));
+
+        String confirmation = register + "/" + latest.path("id").asLong() + "/confirm";
+        JsonNode confirmed = body(mvc.perform(post(confirmation)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirmedAt").isNotEmpty()));
+        assertThat(confirmed.path("content")).isEqualTo(latest.path("content"));
+        assertThat(body(mvc.perform(post(confirmation)).andExpect(status().isOk()))).isEqualTo(confirmed);
+        mvc.perform(get(register)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].confirmedAt").value(confirmed.path("confirmedAt").asString()));
         mvc.perform(get(report)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.report.status").value("CONFIRMED"));
     }

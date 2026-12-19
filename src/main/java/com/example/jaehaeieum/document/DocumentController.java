@@ -20,6 +20,11 @@ public class DocumentController {
         return documents.create(id, key);
     }
 
+    @PostMapping("/{documentId}/confirm")
+    public DocumentService.Response confirm(@PathVariable Long id, @PathVariable Long documentId) {
+        return documents.confirm(id, documentId);
+    }
+
     @GetMapping
     public List<DocumentService.Response> findAll(@PathVariable Long id) {
         return documents.findAll(id);
