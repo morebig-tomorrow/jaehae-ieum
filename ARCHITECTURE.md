@@ -180,8 +180,9 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /demo/clock/advance | 시연 날짜 진행 (`{"days": 2}`) | A | 구현 |
 | PUT | /demo/clock | 시연 시각 지정 (`{"now": "2026-12-07T09:00:00+09:00"}`) | A | 구현 |
 | POST | /demo/clock/reset | 설정한 시작 시각으로 되돌림 | A | 구현 |
-| GET | /reports | 관리자 신고 목록 (`ReportService.findSummaries` 사용) | B | - |
-| PATCH | /supplements/{id} | 보완 자료 검토 상태 변경 | B | - |
+| GET | /reports | 관리자 신고 목록 (`ReportService.findSummaries` 사용). `status` 생략 시 제출 이후 상태 조회 | B | 구현 |
+| GET | /reports/{id}/supplements | 사건의 보완 요청·초안·검토 상태 조회 | B | 구현 |
+| PATCH | /supplements/{id} | `reviewStatus`를 ACCEPTED, DEFERRED, NEEDS_REVIEW 중 하나로 변경 | B | 구현 |
 | GET | /reports/{id}/inspection-plan | 최신 조사 계획 조회 | B | - |
 | GET | /teams | 조사팀 조회 | B | - |
 | POST | /allocations | 조사팀 배치안 생성 | B | - |
@@ -237,6 +238,12 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 - **시간 제한**: 백엔드 호출 제한(`jaehae.ai.timeout`)은 100초다. AI 쪽 `AGENT_TIMEOUT_SECONDS`(기본 90초)보다 길게 둔다.
 - **시점 비교 결과 저장**: 응답의 `compared_observation_ids` 를 AIAnalysis.comparedObservationIds에 저장한다. 응답에 없으면 보낸 이전 관찰 전체를 저장한다. `next_action=CREATE_SUPPLEMENT_DRAFT` 이거나 `supplement_recommended=true` 면 SupplementRecommendedEvent를 발행한다.
 - `jaehae.ai.mode=mock` 이면 `ai/MockAiResponder` 의 고정 응답을 쓴다. 결과 모양은 v0.2와 같다.
+
+### 보완 요청 조회와 검토
+
+- 보완 요청은 시점 비교 분석당 한 건을 저장한다. 응답의 `analysisId`와 `observationId`로 기존 타임라인 항목과 연결할 수 있다.
+- `document`에는 신고 정보, 최초·추가 관찰 기록, `aiOpinion`과 `aiSource`를 담는다. AI 호출이 실패하면 신고와 관찰 기록만 담은 `PENDING` 초안을 저장하고 `nextAction`으로 `MANUAL_INPUT`을 반환한다.
+- 담당자가 검토 상태를 저장하면 `reviewedAt`을 기록한다. 동일 상태로 재시도하면 기존 검토 시각을 유지한다.
 
 ### 문서 필드 매핑 (`/ai/document`, Backend B 확인)
 
