@@ -125,6 +125,12 @@ DB 데이터는 `postgres-data` 볼륨에 남는다. 지우려면 `docker compos
 - 업로드는 JPEG·PNG만 받는다. HEIC 같은 형식은 화면에서 JPEG로 바꿔 올린다.
 - 스키마는 지금 `spring.jpa.hibernate.ddl-auto=update` 로 JPA가 맞춘다. 마이그레이션 도구와 담당자는 미결 사항이다.
 
+### 공개 정적 파일
+
+- 서비스 로고, 안내 이미지, 공개 가능한 시연용 파일은 [CDN 저장소](https://github.com/morebig-tomorrow/jaehae-ieum-cdn)에서 관리한다.
+- CDN 기본 주소는 [https://morebig-tomorrow.github.io/jaehae-ieum-cdn/](https://morebig-tomorrow.github.io/jaehae-ieum-cdn/)이다. 파일을 참조할 때 기본 주소 뒤에 저장소 내 경로를 붙인다.
+- 실제 피해 신고 사진, 현장조사 증거, 개인정보가 포함된 파일은 공개 CDN에 올리지 않는다.
+
 ### AI Client
 
 - 모든 AI 호출은 `ai/` 모듈의 공통 AI Client를 거친다. 모듈마다 HTTP 호출을 따로 만들지 않는다.
