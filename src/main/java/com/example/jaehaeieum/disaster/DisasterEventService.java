@@ -2,6 +2,7 @@ package com.example.jaehaeieum.disaster;
 
 import java.util.List;
 
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,7 @@ public class DisasterEventService {
     }
 
     public List<DisasterEvent> findAll() {
-        return repository.findAll();
+        // 신고 화면과 테스트가 첫 번째 사건(우박)을 기준으로 쓰므로 등록 순서를 지킨다.
+        return repository.findAll(Sort.by("id"));
     }
 }

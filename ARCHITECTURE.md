@@ -181,7 +181,7 @@ AI 호출이 실패해도 1, 3, 4는 진행된다.
 | POST | /reports/{id}/observations | 추가 관찰 등록. `Idempotency-Key` 지원. 기한 후 자료도 저장 | A | 구현 |
 | GET | /observations/{id} | 관찰 하나와 사진 | A | 구현 |
 | GET | /reports/{id}/timeline | 관찰, 사진, 분석, 재관찰 일정 조회. 보완 이력은 보완 요청 조회 API 사용 | A | 구현 |
-| GET | /disasters | 재해 사건 목록 (신고 양식용) | A | 구현 |
+| GET | /disasters | 재해 사건 목록 (ID 오름차순, 신고 양식용) | A | 구현 |
 | GET | /demo/clock | 시연 시계 현재 시각 | A | 구현 |
 | POST | /demo/clock/advance | 시연 날짜 진행 (`{"days": 2}`) | A | 구현 |
 | PUT | /demo/clock | 시연 시각 지정 (`{"now": "2026-12-07T09:00:00+09:00"}`) | A | 구현 |
